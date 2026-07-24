@@ -1,0 +1,145 @@
+// Outlier clipping for the y axis.
+//
+//     node tests/js/test_yrange.mjs
+//
+// The property that matters is the safety one: a feature resolved across the
+// filter window is never pushed off the axis, however aggressive the clip. A
+// one-pixel sky residual is exactly what should go.
+
+import { robustYRange } from '../../vi/static/plot.js';
+
+let failures = 0;
+let checks = 0;
+
+function check(name, condition, detail) {
+  checks += 1;
+  if (!condition) {
+    failures += 1;
+    console.error(`FAIL  ${name}${detail ? `\n      ${detail}` : ''}`);
+  }
+}
+
+const OPTS = { percentile: 0.5, headroom: 0.5, window: 5 };
+
+/** Flat continuum at 1.0 with mild noise, deterministic. */
+function continuum(n, seed = 1) {
+  const y = new Float64Array(n);
+  let s = seed;
+  for (let i = 0; i < n; i += 1) {
+    s = (s * 1103515245 + 12345) % 2147483648;
+    y[i] = 1 + ((s / 2147483648) - 0.5) * 0.2;
+  }
+  return y;
+}
+
+function gaussian(y, centre, width, amplitude) {
+  const out = Float64Array.from(y);
+  for (let i = 0; i < out.length; i += 1) {
+    out[i] += amplitude * Math.exp(-0.5 * ((i - centre) / width) ** 2);
+  }
+  return out;
+}
+
+// -- a single-pixel sky residual is clipped away ---------------------------
+{
+  const y = continuum(2000);
+  y[900] = 800;
+  const r = robustYRange([y], 0, y.length - 1, OPTS);
+  check('spike does not set the top of the axis', r.max < 50, `max = ${r.max}`);
+  check('spike is counted as off-scale', r.clipped >= 1, `clipped = ${r.clipped}`);
+  check('continuum still fits', r.max >= 1.05 && r.min <= 0.95, `[${r.min}, ${r.max}]`);
+}
+
+// -- a resolved emission line is never clipped -----------------------------
+{
+  const y = gaussian(continuum(2000), 900, 12, 40);
+  const peak = Math.max(...y);
+  const r = robustYRange([y], 0, y.length - 1, OPTS);
+  check('broad line stays fully on screen', r.max >= peak - 1e-9, `max ${r.max} < peak ${peak}`);
+  check('nothing reported off-scale', r.clipped === 0, `clipped = ${r.clipped}`);
+}
+
+// -- both at once: keep the line, drop the spike ---------------------------
+{
+  const y = gaussian(continuum(2000), 900, 12, 40);
+  const peak = Math.max(...y);
+  y[1500] = 5000;
+  const r = robustYRange([y], 0, y.length - 1, OPTS);
+  check('line survives alongside a spike', r.max >= peak - 1e-9, `max = ${r.max}, peak = ${peak}`);
+  check('spike still excluded', r.max < 1000, `max = ${r.max}`);
+  check('exactly the spike is off-scale', r.clipped === 1, `clipped = ${r.clipped}`);
+}
+
+// -- a two-pixel residual is still narrower than a 5-pixel filter ----------
+{
+  const y = continuum(2000);
+  y[900] = 600;
+  y[901] = 620;
+  const r = robustYRange([y], 0, y.length - 1, OPTS);
+  check('two-pixel residual is clipped', r.max < 50, `max = ${r.max}`);
+}
+
+// -- ... but a 5-pixel one is treated as real -----------------------------
+{
+  const y = continuum(2000);
+  for (let i = 898; i <= 904; i += 1) y[i] = 600;
+  const r = robustYRange([y], 0, y.length - 1, OPTS);
+  check('feature as wide as the window is kept', r.max >= 600 - 1e-9, `max = ${r.max}`);
+}
+
+// -- clipping is symmetric --------------------------------------------------
+{
+  const y = continuum(2000);
+  y[900] = -800;
+  const r = robustYRange([y], 0, y.length - 1, OPTS);
+  check('negative spike is clipped too', r.min > -50, `min = ${r.min}`);
+}
+
+// -- generous headroom disables it in practice -----------------------------
+{
+  const y = continuum(2000);
+  y[900] = 4;
+  const loose = robustYRange([y], 0, y.length - 1, { ...OPTS, headroom: 100 });
+  check('large headroom keeps everything', loose.clipped === 0, `clipped = ${loose.clipped}`);
+}
+
+// -- only the visible window counts ----------------------------------------
+{
+  const y = continuum(2000);
+  y[1500] = 900;
+  const zoomed = robustYRange([y], 0, 999, OPTS);
+  check('a spike outside the window is irrelevant', zoomed.clipped === 0);
+  check('and does not inflate the range', zoomed.max < 3, `max = ${zoomed.max}`);
+}
+
+// -- gaps and multiple series ---------------------------------------------
+{
+  const flux = continuum(500);
+  const sigma = new Array(500).fill(0.1);
+  for (let i = 100; i < 120; i += 1) sigma[i] = null;
+  const r = robustYRange([flux, sigma], 0, 499, OPTS);
+  check('nulls are skipped, not read as zero', Number.isFinite(r.min) && Number.isFinite(r.max));
+  check('both series are covered', r.min <= 0.1 && r.max >= 1.0, `[${r.min}, ${r.max}]`);
+}
+
+// -- degenerate inputs ------------------------------------------------------
+{
+  const tiny = robustYRange([[1, 2, 3]], 0, 2, OPTS);
+  check('too few samples falls back safely', tiny.max > tiny.min);
+  const flat = robustYRange([new Array(100).fill(5)], 0, 99, OPTS);
+  check('a constant series does not collapse the axis', flat.max >= flat.min);
+  const allNull = robustYRange([new Array(100).fill(null)], 0, 99, OPTS);
+  check('an all-null series does not throw', Number.isFinite(allNull.min));
+}
+
+// -- cost, on a real DESI array size --------------------------------------
+{
+  const y = gaussian(continuum(7781), 3000, 20, 30);
+  const start = process.hrtime.bigint();
+  for (let i = 0; i < 200; i += 1) robustYRange([y, y], 0, 7780, OPTS);
+  const per = Number(process.hrtime.bigint() - start) / 200 / 1e6;
+  check(`two 7781-px series cost ${per.toFixed(2)} ms per zoom`, per < 20);
+}
+
+console.log(`${checks - failures}/${checks} checks passed`);
+process.exit(failures === 0 ? 0 : 1);

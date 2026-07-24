@@ -32,6 +32,14 @@ def test_project_endpoint_reports_the_form_without_rendering_it(client: TestClie
     assert body["phase"] == 1
     assert [f["name"] for f in body["form"]] == ["quality", "z_vi"]
     assert body["form"][1]["source"] == "vline:lya"
+    # y scaling is view state, so the server only supplies the default the
+    # browser starts from; the inspector can toggle it without asking.
+    assert body["plot_options"] == {
+        "clip_outliers": True,
+        "clip_percentile": 0.5,
+        "clip_headroom": 0.5,
+        "clip_window": 5,
+    }
 
 
 def test_objects_endpoint_is_a_stable_window_on_the_index(client: TestClient) -> None:

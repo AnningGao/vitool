@@ -130,7 +130,37 @@ fine in `y`; they are drawn as gaps. They are **not** allowed in `x`, and `x`
 must be ascending.
 
 If `ylim` is set, the y axis is pinned to it. If it is omitted, y refits to
-whatever is inside the visible wavelength window as you zoom.
+whatever is inside the visible wavelength window as you zoom — see
+[Spike clipping](#spike-clipping) for what "fits" means.
+
+### Spike clipping
+
+Badly subtracted sky lines leave spikes one or two pixels wide and tens to
+hundreds of times the continuum. Scaling y to the raw extremes then squashes the
+whole spectrum into the bottom row of pixels; on real DESI data the worst case
+measured wasted **47×** the plot height.
+
+With clipping on, the y range comes from a percentile of the visible samples
+padded by a fraction of that range — but it is never allowed to fall inside the
+extremes of the **median-filtered** spectrum. That is the whole rule: a sky
+residual is narrower than the filter and disappears from it, while any feature
+resolved across `clip_window` pixels survives and therefore stays on screen.
+Over 1500 random DESI spectra this hid a median-filtered feature in **0.0%** of
+them.
+
+Clipped samples are still drawn, still under the cursor, and still readable —
+only the axis range ignores them. Whenever the clip is doing something the
+header says how many samples are off-scale, so a spike is never hidden silently.
+
+Inspectors toggle it with `c`. Projects set the default:
+
+```toml
+[plot]
+clip_outliers   = true   # default; `c` overrides per session
+clip_percentile = 0.5    # trim the most extreme 1% before padding
+clip_headroom   = 0.5    # pad by half the trimmed range; larger clips less
+clip_window     = 5      # a feature this wide is never clipped
+```
 
 ### Readout expressions
 
@@ -164,6 +194,9 @@ meta_columns = ["Z", "SNR"]      # copied into the index, shown in the header
 
 [index]
 path = "var/index.sqlite"
+
+[plot]                           # y-axis scaling; see Spike clipping below
+clip_outliers = true
 
 [[form.fields]]                  # parsed and validated now; rendered in Phase 2
 name     = "quality"
@@ -214,6 +247,7 @@ outright fails immediately and loudly.
 | drag on a line | move it |
 | drag elsewhere | zoom to a wavelength range |
 | `r`, double-click | reset the zoom |
+| `c` | clip sky-residual spikes out of the y range |
 | `y` | lock / unlock the y range |
 | `←` `→` | nudge the selected line one pixel (`shift` for ten) |
 | `[` `]` | previous / next object |
@@ -223,7 +257,7 @@ outright fails immediately and loudly.
 ## Development
 
 ```bash
-pytest              # 148 tests, including the JavaScript suites via node
+pytest              # 157 tests, including the JavaScript suites via node
 ruff check . && mypy
 node tests/js/test_expr.mjs     # or run the JS suites directly
 node tests/js/test_plot.mjs

@@ -17,6 +17,18 @@ meta_columns = ["Z", "SNR", "ZWARN", "TARGET_RA", "TARGET_DEC"]
 [index]
 path = "var/index.sqlite"
 
+# Sky-subtraction residuals leave one- and two-pixel spikes far above the
+# continuum; scaling y to them flattens the spectrum into the bottom of the
+# plot. Clipping scales to a percentile instead, but never below the extremes of
+# the median-filtered spectrum, so anything resolved across `clip_window` pixels
+# stays visible. Inspectors toggle it with `c`; the header says how many samples
+# are off-scale whenever it is doing something.
+[plot]
+clip_outliers   = true
+clip_percentile = 0.5
+clip_headroom   = 0.5
+clip_window     = 5
+
 [[form.fields]]
 name     = "quality"
 type     = "radio"

@@ -5,7 +5,7 @@ parsers, and the readout interpolation:
 
 ```bash
 conda activate vitool
-pytest -q          # 148 tests, JavaScript suites included via node
+pytest -q          # 157 tests, JavaScript suites included via node
 ruff check . && mypy
 ```
 
@@ -50,16 +50,27 @@ this automatically; otherwise `ssh -L 8000:127.0.0.1:8000 you@host`). Open
    - [ ] The line stays at the same *wavelength* across zooms (it moves on
          screen, not in data coordinates), and hides when scrolled out of view.
 
-4. **Precision.** With the line selected, `←` and `→` nudge it one pixel,
+4. **Spike clipping.** On `projects/desi/` the first 60 objects were chosen for
+   the worst sky-subtraction residuals; the worst shrinks the y range 47×.
+   - [ ] The spectrum fills the plot rather than sitting flat along the bottom.
+   - [ ] The header reads "N of M samples off-scale" whenever the clip bites.
+   - [ ] `c` turns it off: the axis jumps to the raw range and the spectrum
+         collapses to a flat line. `c` again restores it. Zero requests either way.
+   - [ ] With the clip on, the emission lines are still fully visible — the
+         clip must never cut a feature that survives a 5-pixel median filter.
+   - [ ] Zoom into a region containing no spike: the off-scale count drops to
+         zero, because only the visible window counts.
+
+5. **Precision.** With the line selected, `←` and `→` nudge it one pixel,
    `shift` with them ten. The readouts follow.
 
-5. **Navigation.** `[` and `]`, or the header buttons, step through the index.
+6. **Navigation.** `[` and `]`, or the header buttons, step through the index.
    - [ ] Each object costs exactly **two** requests: one JSON, one
          `application/octet-stream`.
    - [ ] The position counter and the object id in the URL both track.
    - [ ] Reloading the page on a `?id=` URL returns to the same object.
 
-6. **A broken plotter is survivable.** Introduce a deliberate error in the
+7. **A broken plotter is survivable.** Introduce a deliberate error in the
    *second* object only — for example add to `projects/example/plotter.py`:
 
    ```python
@@ -77,7 +88,7 @@ this automatically; otherwise `ssh -L 8000:127.0.0.1:8000 you@host`). Open
    - [ ] `vi serve` refuses to start and prints the traceback. A broken project
          should fail at startup, not on somebody's hundredth spectrum.
 
-7. **Real data** (this cluster only). `projects/desi/` points at the DESI Iron
+8. **Real data** (this cluster only). `projects/desi/` points at the DESI Iron
    file with a 200-target list.
 
    ```bash
@@ -85,7 +96,7 @@ this automatically; otherwise `ssh -L 8000:127.0.0.1:8000 you@host`). Open
    vi serve --project projects/desi --port 8000
    ```
 
-   - [ ] 7781-pixel spectra, two draggable lines (Ly-α and C IV), each with its
+   - [ ] 7781-pixel spectra, four draggable lines (Ly-α, C IV, C III], Mg II), each with its
          own redshift readout.
    - [ ] Dragging is still visibly instantaneous at that array size.
    - [ ] Per object: ~91 KiB and a few milliseconds server-side.

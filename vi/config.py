@@ -19,7 +19,14 @@ from typing import Any
 
 from vi.exprcheck import ExprError, validate_fmt
 
-__all__ = ["ConfigError", "DataConfig", "FormField", "ProjectConfig", "load_project"]
+__all__ = [
+    "ConfigError",
+    "DataConfig",
+    "FormField",
+    "PlotConfig",
+    "ProjectConfig",
+    "load_project",
+]
 
 FIELD_TYPES = ("radio", "number", "text", "checkbox")
 
@@ -50,6 +57,33 @@ class DataConfig:
     id_column: str
     id_list: Path | None
     meta_columns: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class PlotConfig:
+    """How the y axis is scaled. Pure view-state policy, applied in the browser.
+
+    Badly subtracted sky lines leave single-pixel spikes tens or hundreds of
+    times the continuum. Scaling y to the raw extremes then squashes the whole
+    spectrum into the bottom pixel row. Clipping computes the range from a
+    percentile bound instead, but never lets that bound cut below the
+    median-filtered spectrum's own extremes — so a resolved feature is never
+    hidden, while a one-pixel residual is.
+
+    Attributes:
+        clip_outliers: Default state of the clip. Inspectors toggle it with `c`.
+        clip_percentile: Percentile trimmed from each end before padding, in
+            percent. 0.5 discards the most extreme 1% of pixels.
+        clip_headroom: Padding above and below the trimmed range, as a fraction
+            of it. Larger values clip less.
+        clip_window: Width in pixels of the median filter defining "resolved".
+            A feature this wide or wider is never clipped.
+    """
+
+    clip_outliers: bool = True
+    clip_percentile: float = 0.5
+    clip_headroom: float = 0.5
+    clip_window: int = 5
 
 
 @dataclass(frozen=True)
@@ -87,6 +121,7 @@ class ProjectConfig:
         name: Project name.
         root: The project directory.
         data: Data location and indexing rules.
+        plot: y-axis scaling policy.
         form: Annotation form definition.
         index_path: Where ``vi index`` writes ``index.sqlite``.
     """
@@ -94,6 +129,7 @@ class ProjectConfig:
     name: str
     root: Path
     data: DataConfig
+    plot: PlotConfig
     form: tuple[FormField, ...]
     index_path: Path
 
@@ -163,6 +199,37 @@ def _parse_data(table: dict[str, Any], root: Path) -> DataConfig:
         id_column=str(table["id_column"]),
         id_list=id_list_path,
         meta_columns=meta_columns,
+    )
+
+
+def _parse_plot(table: dict[str, Any]) -> PlotConfig:
+    _require_keys(
+        table,
+        allowed={"clip_outliers", "clip_percentile", "clip_headroom", "clip_window"},
+        required=set(),
+        where="[plot]",
+    )
+    clip = table.get("clip_outliers", True)
+    if not isinstance(clip, bool):
+        raise ConfigError("[plot] clip_outliers must be true or false")
+
+    percentile = float(table.get("clip_percentile", 0.5))
+    if not 0.0 <= percentile < 50.0:
+        raise ConfigError(f"[plot] clip_percentile must be in [0, 50), got {percentile}")
+
+    headroom = float(table.get("clip_headroom", 0.5))
+    if headroom < 0.0:
+        raise ConfigError(f"[plot] clip_headroom must not be negative, got {headroom}")
+
+    window = table.get("clip_window", 5)
+    if not isinstance(window, int) or isinstance(window, bool) or window < 1 or window % 2 == 0:
+        raise ConfigError(f"[plot] clip_window must be a positive odd integer, got {window!r}")
+
+    return PlotConfig(
+        clip_outliers=clip,
+        clip_percentile=percentile,
+        clip_headroom=headroom,
+        clip_window=window,
     )
 
 
@@ -248,11 +315,12 @@ def load_project(project_dir: str | Path) -> ProjectConfig:
 
     _require_keys(
         raw,
-        allowed={"name", "data", "index", "form"},
+        allowed={"name", "data", "index", "plot", "form"},
         required={"name", "data"},
         where=str(toml_path),
     )
     data = _parse_data(raw["data"], root)
+    plot = _parse_plot(raw.get("plot", {}))
 
     index_table = raw.get("index", {})
     _require_keys(index_table, allowed={"path"}, required=set(), where="[index]")
@@ -266,6 +334,7 @@ def load_project(project_dir: str | Path) -> ProjectConfig:
         name=str(raw["name"]),
         root=root,
         data=data,
+        plot=plot,
         form=form,
         index_path=index_path,
     )

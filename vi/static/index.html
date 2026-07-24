@@ -52,6 +52,9 @@
     width: 22ch;
   }
   .position { color: var(--muted); font-variant-numeric: tabular-nums; }
+  /* A clipped spike is off the top of the axis but still in the data. Saying how
+     many pixels that is stops the clip from quietly hiding something real. */
+  .clip-count { color: #a15c00; font-size: 13px; font-variant-numeric: tabular-nums; }
 
   main { padding: 12px 16px 24px; }
   #meta {
@@ -166,6 +169,8 @@
   <button id="next" title="Next object (l / right bracket)">next &rarr;</button>
   <input type="text" id="goto" placeholder="object id" spellcheck="false">
   <span class="spacer"></span>
+  <span class="clip-count" id="clip-count"></span>
+  <button id="clip" title="Ignore sky-residual spikes when scaling y (c)">clip spikes</button>
   <button id="ylock" title="Lock the y range (y)">y-lock</button>
   <button id="reset" title="Reset zoom (r)">reset zoom</button>
 </header>
@@ -183,7 +188,8 @@
 
   <p class="hint">
     Drag a coloured line to move it. Drag anywhere else to zoom in wavelength;
-    <kbd>r</kbd> or double-click resets. <kbd>y</kbd> locks the y range,
+    <kbd>r</kbd> or double-click resets. <kbd>c</kbd> toggles spike clipping,
+    <kbd>y</kbd> locks the y range,
     <kbd>&larr;</kbd>/<kbd>&rarr;</kbd> nudge the selected line
     (<kbd>shift</kbd> for ten pixels), <kbd>[</kbd>/<kbd>]</kbd> change object.
   </p>

@@ -23,6 +23,17 @@ def _runtime(request: Request) -> ProjectRuntime:
     return runtime
 
 
+def _plot_options(request: Request) -> dict[str, Any]:
+    """The y-scaling policy the browser applies. View state, so it is only a default."""
+    plot = _runtime(request).config.plot
+    return {
+        "clip_outliers": plot.clip_outliers,
+        "clip_percentile": plot.clip_percentile,
+        "clip_headroom": plot.clip_headroom,
+        "clip_window": plot.clip_window,
+    }
+
+
 def _form_definition(request: Request) -> list[dict[str, Any]]:
     runtime = _runtime(request)
     return [
@@ -48,6 +59,7 @@ def get_project(request: Request) -> dict[str, Any]:
         "count": runtime.index.count(),
         "index": runtime.index.meta(),
         "form": _form_definition(request),
+        "plot_options": _plot_options(request),
         "phase": 1,
     }
 

@@ -84,6 +84,7 @@ async function loadObject(objectId) {
     if (!response.ok) throw new Error(`payload fetch failed: ${response.status}`);
     const buffer = await response.arrayBuffer();
     state.plot.render(object.plot, buffer);
+    updateClipStatus();
 
     const url = new URL(window.location);
     url.searchParams.set('id', object.id);
@@ -98,6 +99,15 @@ async function loadObject(objectId) {
   } finally {
     state.busy = false;
   }
+}
+
+function updateClipStatus() {
+  const { clipped, total } = state.plot.clipInfo;
+  el('clip').classList.toggle('active', state.plot.clipOutliers);
+  el('clip-count').textContent =
+    state.plot.clipOutliers && clipped > 0
+      ? `${clipped} of ${total} samples off-scale`
+      : '';
 }
 
 async function step(delta) {
@@ -123,9 +133,15 @@ function onKeyDown(event) {
       break;
     case 'r':
       state.plot.resetZoom();
+      updateClipStatus();
       break;
     case 'y':
       el('ylock').classList.toggle('active', state.plot.toggleYLock());
+      break;
+    case 'c':
+      state.plot.toggleClip();
+      el('ylock').classList.remove('active');
+      updateClipStatus();
       break;
     case '[':
       step(-1);
@@ -139,9 +155,10 @@ function onKeyDown(event) {
 }
 
 async function boot() {
-  state.plot = new SpectrumPlot(el('plot'), el('readout'));
-
   state.project = await getJSON('/api/project');
+  state.plot = new SpectrumPlot(el('plot'), el('readout'), state.project.plot_options);
+  state.plot.onViewChange = updateClipStatus;
+
   el('project-name').textContent = state.project.name;
   document.title = `vitool — ${state.project.name}`;
   el('phase-note').textContent =
@@ -152,7 +169,15 @@ async function boot() {
 
   el('prev').addEventListener('click', () => step(-1));
   el('next').addEventListener('click', () => step(1));
-  el('reset').addEventListener('click', () => state.plot.resetZoom());
+  el('reset').addEventListener('click', () => {
+    state.plot.resetZoom();
+    updateClipStatus();
+  });
+  el('clip').addEventListener('click', () => {
+    state.plot.toggleClip();
+    el('ylock').classList.remove('active');
+    updateClipStatus();
+  });
   el('ylock').addEventListener('click', (event) => {
     event.target.classList.toggle('active', state.plot.toggleYLock());
   });
