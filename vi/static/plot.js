@@ -11,6 +11,8 @@
 import { compile, formatValue } from './expr.js';
 
 const GRAB_RADIUS_PX = 6;
+const TAG_ROWS = 4;
+const TAG_ROW_HEIGHT = 15;
 
 /** Wrap a hex colour in an alpha channel; pass anything else through unchanged. */
 function withAlpha(color, alpha) {
@@ -147,8 +149,7 @@ export class SpectrumPlot {
 
     const opts = {
       title: meta.title || undefined,
-      width: this.plotEl.clientWidth || 900,
-      height: this.plotEl.clientHeight || 460,
+      ...this._size(),
       legend: { live: false },
       cursor: {
         drag: { x: true, y: false, setScale: true },
@@ -234,7 +235,16 @@ export class SpectrumPlot {
 
   buildVLines(specs) {
     const over = this.uplot.over;
-    this.vlines = specs.map((spec) => {
+    // Stagger label rows by position along the axis, not by declaration order:
+    // neighbouring lines are the ones whose labels collide, and Ly-alpha and N V
+    // sit a few pixels apart however the plotter happens to list them.
+    const tagRow = new Map();
+    specs
+      .map((spec, i) => [spec.x, i])
+      .sort((a, b) => a[0] - b[0])
+      .forEach(([, i], rank) => tagRow.set(i, rank % TAG_ROWS));
+
+    this.vlines = specs.map((spec, i) => {
       const el = document.createElement('div');
       el.className = 'vi-vline' + (spec.draggable ? ' vi-vline-draggable' : '');
       el.style.background = spec.color;
@@ -244,6 +254,7 @@ export class SpectrumPlot {
       const tag = document.createElement('div');
       tag.className = 'vi-vline-tag';
       tag.style.color = spec.color;
+      tag.style.top = `${2 + tagRow.get(i) * TAG_ROW_HEIGHT}px`;
       tag.textContent = spec.label || spec.id;
       el.appendChild(tag);
 
@@ -252,7 +263,7 @@ export class SpectrumPlot {
         fn: r.expr ? compile(r.expr) : null,
         traceIndex: r.trace ? this.data.traces.findIndex((t) => t.meta.label === r.trace) : -1,
       }));
-      return { spec, el, x: spec.x, readouts };
+      return { spec, el, tag, x: spec.x, readouts };
     });
     const firstDraggable = this.vlines.find((v) => v.spec.draggable);
     this.select(firstDraggable || null);
@@ -269,13 +280,20 @@ export class SpectrumPlot {
     if (!this.uplot) return;
     const u = this.uplot;
     const { min, max } = u.scales.x;
+    const width = u.over.clientWidth;
     for (const v of this.vlines) {
       if (v.x < min || v.x > max) {
+        // A line outside the visible range cannot be seen or dragged, so its
+        // readouts would be numbers about a position nobody can point at.
         v.el.style.display = 'none';
+        if (v.box) v.box.style.display = 'none';
         continue;
       }
+      if (v.box) v.box.style.display = '';
+      const pos = u.valToPos(v.x, 'x');
       v.el.style.display = '';
-      v.el.style.transform = `translateX(${Math.round(u.valToPos(v.x, 'x'))}px)`;
+      v.el.style.transform = `translateX(${Math.round(pos)}px)`;
+      v.tag.classList.toggle('vi-vline-tag-left', pos > width - 70);
     }
   }
 
@@ -283,7 +301,9 @@ export class SpectrumPlot {
   moveTo(vline, x) {
     const { min, max } = this.uplot.scales.x;
     vline.x = Math.min(max, Math.max(min, x));
-    vline.el.style.transform = `translateX(${Math.round(this.uplot.valToPos(vline.x, 'x'))}px)`;
+    const pos = this.uplot.valToPos(vline.x, 'x');
+    vline.el.style.transform = `translateX(${Math.round(pos)}px)`;
+    vline.tag.classList.toggle('vi-vline-tag-left', pos > this.uplot.over.clientWidth - 70);
     this.updateReadouts(vline);
     if (this.onLineMove) this.onLineMove(vline);
   }
@@ -303,6 +323,7 @@ export class SpectrumPlot {
       head.textContent = v.spec.label || v.spec.id;
       box.appendChild(head);
 
+      v.box = box;
       v.cells = v.readouts.map((r) => {
         const cell = document.createElement('span');
         cell.className = 'vi-readout-cell';
@@ -417,12 +438,22 @@ export class SpectrumPlot {
     this.moveTo(this.selected, this.uplot.posToVal(px, 'x'));
   }
 
+  /**
+   * uPlot's `height` is the chart area alone; it renders its title and legend
+   * outside that. Deriving the height from the viewport rather than from the
+   * container lets the container grow to hold all three, instead of the extra
+   * rows overflowing onto whatever follows.
+   */
+  _size() {
+    return {
+      width: this.plotEl.clientWidth || 900,
+      height: Math.max(300, Math.round(window.innerHeight * 0.55)),
+    };
+  }
+
   _onResize() {
     if (!this.uplot) return;
-    this.uplot.setSize({
-      width: this.plotEl.clientWidth || 900,
-      height: this.plotEl.clientHeight || 460,
-    });
+    this.uplot.setSize(this._size());
   }
 
   destroyChart() {
