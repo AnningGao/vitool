@@ -121,9 +121,11 @@ Every field is documented in [`vi/spec.py`](vi/spec.py). In short:
 | Class | Purpose |
 |---|---|
 | `Trace` | One curve: `x`, `y`, `label`, `color`, `width`, `alpha`, `kind` (`line`/`scatter`/`step`). `label` must be unique — it is the key `Readout(trace=...)` uses. |
-| `VLine` | A marker line: `id`, `x`, `label`, `draggable`, `color`, `readout`. |
+| `VLine` | A marker line placed and dragged on its own: `id`, `x`, `label`, `draggable`, `color`, `readout`. |
+| `VGroup` | Lines locked to one redshift and dragged together — see [Line groups](#line-groups). |
+| `GroupLine` | One feature of a group, given at rest: `rest`, `label`. |
 | `Readout` | One live number: `label`, `expr`, `trace`, `fmt`. |
-| `PlotSpec` | `traces`, `vlines`, `xlabel`, `ylabel`, `title`, `xlim`, `ylim`. |
+| `PlotSpec` | `traces`, `vlines`, `groups`, `xlabel`, `ylabel`, `title`, `xlim`, `ylim`. |
 
 Non-finite values (`NaN`, `±inf` — e.g. `ivar ** -0.5` where `ivar == 0`) are
 fine in `y`; they are drawn as gaps. They are **not** allowed in `x`, and `x`
@@ -132,6 +134,57 @@ must be ascending.
 If `ylim` is set, the y axis is pinned to it. If it is omitted, y refits to
 whatever is inside the visible wavelength window as you zoom — see
 [Spike clipping](#spike-clipping) for what "fits" means.
+
+### Line groups
+
+A redshift read off a single line is only as good as the identification of that
+line. A **line group** is a set of features given at *rest* wavelength that share
+one redshift and drag as a unit: put Ly-α on a candidate peak and C IV, C III]
+and Mg II jump to where that identification says they must be. If they all land
+on features, the redshift is right; if they do not, it is not — a judgement that
+is much harder to make one line at a time.
+
+```python
+from vi.spec import GroupLine, PlotSpec, Readout, VGroup
+
+VGroup(
+    id="qso", z=data["z"], label="QSO", anchor="Ly-alpha",
+    lines=[
+        GroupLine(rest=1215.67, label="Ly-alpha"),
+        GroupLine(rest=1549.48, label="C IV"),
+        GroupLine(rest=2798.75, label="Mg II"),
+    ],
+    readout=[
+        Readout(label="z", expr="z", fmt=".4f"),
+        Readout(label="lambda_obs", expr="x", fmt=".2f"),
+        Readout(label="flux", trace="flux", fmt=".3g"),
+    ],
+)
+```
+
+Dragging *any* member solves `z = x / rest - 1` from **that member's** rest
+wavelength and then places every member at `rest * (1 + z)`. Grabbing C IV and
+grabbing Ly-α therefore put the group in different places for the same pointer
+position, which is exactly the distinction you are usually trying to make.
+
+Positions are never stored — only `z` and the rest wavelengths — so a group
+cannot drift out of step with its own redshift.
+
+**The same line may belong to several groups.** C IV in a quasar's own emission
+and again in an intervening absorber at a lower redshift are two independent
+lines that happen to share a rest wavelength; the groups do not interact.
+
+**Style tells groups apart.** With more than one group, each is drawn with a
+distinct line style (solid, dashed, dotted, dash-dot) assigned in order, so they
+are still distinguishable when the colours are alike. Set `style=` to pick one
+explicitly. A single group stays solid.
+
+In the browser: drag any line to move its whole group; the chips under the plot
+show and hide groups and choose which one the arrow keys nudge (`g` cycles).
+
+Readout expressions in a group see `z` (the shared redshift) as well as `x` (the
+observed wavelength of the `anchor` line) and `y`. Outside a group there is no
+shared redshift, so `z` is a load-time error there.
 
 ### Spike clipping
 
@@ -167,8 +220,9 @@ clip_window     = 5      # a feature this wide is never clipped
 `Readout.expr` is a string, because it is evaluated in the browser. The grammar
 is small and closed:
 
-- numeric literals and the variables `x` (the line's position) and `y` (the
-  named trace interpolated at that position)
+- numeric literals and the variables `x` (the marker's position), `y` (the named
+  trace interpolated at that position) and, inside a `VGroup`, `z` (its shared
+  redshift)
 - `+ - * / **`, unary `-`, parentheses
 - `log`, `log10`, `exp`, `sqrt`, `abs`
 
@@ -249,7 +303,8 @@ outright fails immediately and loudly.
 | `r`, double-click | reset the zoom |
 | `c` | clip sky-residual spikes out of the y range |
 | `y` | lock / unlock the y range |
-| `←` `→` | nudge the selected line one pixel (`shift` for ten) |
+| `←` `→` | nudge the selected marker one pixel (`shift` for ten) |
+| `g` | select the next line group |
 | `[` `]` | previous / next object |
 
 ---
@@ -257,7 +312,7 @@ outright fails immediately and loudly.
 ## Development
 
 ```bash
-pytest              # 157 tests, including the JavaScript suites via node
+pytest              # 181 tests, including the JavaScript suites via node
 ruff check . && mypy
 node tests/js/test_expr.mjs     # or run the JS suites directly
 node tests/js/test_plot.mjs
@@ -280,7 +335,7 @@ reload.
 
 | Phase | Contents | Status |
 |---|---|---|
-| 1 | Index, serve, plot, zoom, draggable line with live readout | **done** |
+| 1 | Index, serve, plot, zoom, draggable lines and redshift-locked line groups with live readouts | **done** |
 | 2 | Annotation form, keyboard shortcuts, append-only event log, `vi rebuild`, cursor and resume, prefetch | not started |
 | 3 | Multiple users, argon2 and session cookies, per-user assignment, admin view, revert, export | not started |
 | 4 | Caddy, systemd, Litestream, VPS setup notes | not started |

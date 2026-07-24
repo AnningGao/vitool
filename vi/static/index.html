@@ -117,6 +117,32 @@
   /* Flipped to the left of its line when the line is near the right edge, so
      the label stays inside the plot area. */
   .vi-vline-tag-left { left: auto; right: 4px; }
+
+  /* Redshift-locked line groups. The swatch repeats the group's own colour and
+     dash pattern, so the panel and the plot are read as one thing. */
+  #groups { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+  .vi-group {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 5px 10px 5px 7px;
+    border: 1px solid var(--line);
+    border-radius: 4px;
+    cursor: pointer;
+    background: #fff;
+    font-size: 13px;
+  }
+  .vi-group:hover { border-color: var(--accent); }
+  .vi-group-active { border-color: var(--accent); background: #e8f0fa; }
+  .vi-group-hidden { opacity: 0.45; }
+  .vi-group input { margin: 0; cursor: pointer; }
+  .vi-group-swatch { width: 26px; height: 3px; flex: none; }
+  .vi-group-name { font-weight: 600; }
+  .vi-group-lines { color: var(--muted); }
+  .vi-group-z {
+    font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+    font-variant-numeric: tabular-nums;
+  }
   body.vi-dragging { cursor: ew-resize; user-select: none; }
   body.vi-dragging .u-over { cursor: ew-resize; }
 
@@ -185,13 +211,16 @@
   </div>
   <div id="plot"></div>
   <div id="readout"></div>
+  <div id="groups"></div>
 
   <p class="hint">
     Drag a coloured line to move it. Drag anywhere else to zoom in wavelength;
     <kbd>r</kbd> or double-click resets. <kbd>c</kbd> toggles spike clipping,
     <kbd>y</kbd> locks the y range,
     <kbd>&larr;</kbd>/<kbd>&rarr;</kbd> nudge the selected line
-    (<kbd>shift</kbd> for ten pixels), <kbd>[</kbd>/<kbd>]</kbd> change object.
+    (<kbd>shift</kbd> for ten pixels), <kbd>g</kbd> selects the next line group,
+    <kbd>[</kbd>/<kbd>]</kbd> change object.
+    Dragging any line of a group moves the whole group, keeping one shared redshift.
   </p>
   <p class="phase-note" id="phase-note"></p>
 </main>

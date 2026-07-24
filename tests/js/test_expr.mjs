@@ -33,7 +33,7 @@ function close(a, b) {
 for (const c of cases.valid) {
   let got;
   try {
-    got = evaluate(parse(c.expr), c.x, c.y);
+    got = evaluate(parse(c.expr), c.x, c.y, c.z === undefined ? NaN : c.z);
   } catch (err) {
     check(`valid: ${c.expr}`, false, `threw ${err.message}`);
     continue;

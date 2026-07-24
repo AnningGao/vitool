@@ -12,7 +12,8 @@ The grammar (identical to ``expr.js``)::
     term   := unary (('*' | '/') unary)*
     unary  := '-' unary | '+' unary | power
     power  := atom ('**' unary)?          # right-associative
-    atom   := NUMBER | 'x' | 'y' | FUNC '(' expr ')' | '(' expr ')'
+    atom   := NUMBER | VAR | FUNC '(' expr ')' | '(' expr ')'
+    VAR    := 'x' | 'y' | 'z'
     FUNC   := 'log' | 'log10' | 'exp' | 'sqrt' | 'abs'
 
 Anything else — attribute access, comparisons, conditionals, calls to
@@ -41,7 +42,9 @@ FUNCTIONS: dict[str, object] = {
     "abs": abs,
 }
 
-VARIABLES = ("x", "y")
+# `z` is only bound inside a VGroup, where a shared redshift exists; vi.spec
+# rejects an expression that uses it anywhere else.
+VARIABLES = ("x", "y", "z")
 
 
 class ExprError(ValueError):
@@ -209,13 +212,16 @@ def parse(expression: str) -> Node:
     return _Parser(expression).parse()
 
 
-def evaluate(node: Node, x: float, y: float = float("nan")) -> float:
+def evaluate(
+    node: Node, x: float, y: float = float("nan"), z: float = float("nan")
+) -> float:
     """Evaluate a parsed expression. Test aid only — the server never calls this.
 
     Args:
         node: A tree returned by :func:`parse`.
         x: Value bound to the variable ``x``.
         y: Value bound to the variable ``y``.
+        z: Value bound to the variable ``z``.
 
     Returns:
         The result as a float; ``nan`` where the maths is undefined (e.g.
@@ -226,12 +232,14 @@ def evaluate(node: Node, x: float, y: float = float("nan")) -> float:
         assert isinstance(node.value, float)
         return node.value
     if op == "var":
-        return x if node.value == "x" else y
+        if node.value == "x":
+            return x
+        return y if node.value == "y" else z
     if op == "neg":
-        return -evaluate(node.args[0], x, y)
+        return -evaluate(node.args[0], x, y, z)
     if op in ("+", "-", "*", "/", "**"):
-        a = evaluate(node.args[0], x, y)
-        b = evaluate(node.args[1], x, y)
+        a = evaluate(node.args[0], x, y, z)
+        b = evaluate(node.args[1], x, y, z)
         try:
             if op == "+":
                 return a + b
@@ -249,7 +257,7 @@ def evaluate(node: Node, x: float, y: float = float("nan")) -> float:
             return float(a**b)
         except (ValueError, OverflowError, ZeroDivisionError):
             return float("nan")
-    arg = evaluate(node.args[0], x, y)
+    arg = evaluate(node.args[0], x, y, z)
     try:
         if op == "abs":
             return abs(arg)

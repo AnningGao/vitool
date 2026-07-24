@@ -21,7 +21,7 @@ CASES: dict[str, Any] = json.loads((Path(__file__).parent / "expr_cases.json").r
 
 @pytest.mark.parametrize("case", CASES["valid"], ids=lambda c: c["expr"])
 def test_valid_expressions_evaluate(case: dict[str, Any]) -> None:
-    got = evaluate(parse(case["expr"]), case["x"], case["y"])
+    got = evaluate(parse(case["expr"]), case["x"], case["y"], case.get("z", float("nan")))
     assert math.isclose(got, case["expect"], rel_tol=1e-12, abs_tol=1e-12)
 
 

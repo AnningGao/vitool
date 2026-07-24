@@ -32,9 +32,20 @@ import numpy.typing as npt
 
 from vi.exprcheck import ExprError, parse, validate_fmt
 
-__all__ = ["PlotSpec", "Readout", "SpecError", "Trace", "VLine", "serialize_plotspec"]
+__all__ = [
+    "GroupLine",
+    "PlotSpec",
+    "Readout",
+    "SpecError",
+    "Trace",
+    "VGroup",
+    "VLine",
+    "serialize_plotspec",
+]
 
 TraceKind = Literal["line", "scatter", "step"]
+LineStyle = Literal["solid", "dashed", "dotted", "dashdot"]
+LINE_STYLES: tuple[LineStyle, ...] = ("solid", "dashed", "dotted", "dashdot")
 
 
 class SpecError(ValueError):
@@ -116,12 +127,72 @@ class VLine:
 
 
 @dataclass
+class GroupLine:
+    """One spectral feature within a :class:`VGroup`, given at rest.
+
+    Args:
+        rest: Rest-frame wavelength, in the same units as the trace x axis.
+        label: Shown on the line; defaults to the rest wavelength.
+    """
+
+    rest: float
+    label: str = ""
+
+
+@dataclass
+class VGroup:
+    """Several lines locked to one redshift, dragged as a unit.
+
+    A group is the natural instrument for identifying a system: you drag any one
+    of its lines onto a feature, and every other line jumps to where that
+    identification says it must be. If they all land on features, the
+    identification is right; if they do not, it is not. That judgement is much
+    harder to make one line at a time.
+
+    Dragging any member solves ``z = x / rest - 1`` from *that member's* rest
+    wavelength, then places every member at ``rest * (1 + z)``.
+
+    The same rest wavelength may appear in more than one group — C IV in a
+    quasar's own emission and again in an intervening absorber at a lower
+    redshift — and the groups stay independent.
+
+    Readout expressions for a group see ``z`` (the shared redshift), ``x`` (the
+    observed wavelength of the anchor line) and, with ``trace=``, ``y``.
+
+    Args:
+        id: Unique across groups and vertical lines.
+        z: Initial shared redshift.
+        lines: The features, given at rest. At least one.
+        label: Group name, shown in the readout box and the group list.
+        draggable: Whether the inspector may drag the group.
+        color: Shared by every line of the group; identifies the group.
+        style: ``solid``, ``dashed``, ``dotted`` or ``dashdot``. Left unset, the
+            browser assigns distinct styles in order, so several groups are
+            still told apart when their colours are alike.
+        anchor: Label of the line ``x`` refers to in readouts. Defaults to the
+            first line.
+        readout: Numbers to show, recomputed continuously while dragging.
+    """
+
+    id: str
+    z: float
+    lines: list[GroupLine]
+    label: str = ""
+    draggable: bool = True
+    color: str = "#1f5fa9"
+    style: LineStyle | None = None
+    anchor: str | None = None
+    readout: list[Readout] = field(default_factory=list)
+
+
+@dataclass
 class PlotSpec:
     """Everything needed to draw and interact with one object.
 
     Args:
         traces: Curves to draw; at least one is required.
-        vlines: Vertical marker lines.
+        vlines: Vertical marker lines, each positioned and dragged on its own.
+        groups: Sets of lines locked to a shared redshift and dragged together.
         xlabel: X axis label.
         ylabel: Y axis label.
         title: Plot title.
@@ -132,6 +203,7 @@ class PlotSpec:
 
     traces: list[Trace]
     vlines: list[VLine] = field(default_factory=list)
+    groups: list[VGroup] = field(default_factory=list)
     xlabel: str = ""
     ylabel: str = ""
     title: str = ""
@@ -156,6 +228,37 @@ def _prepare(values: npt.NDArray[Any], where: str) -> npt.NDArray[np.float32]:
     return arr
 
 
+def _validate_readouts(
+    readouts: list[Readout], labels: set[str], where_prefix: str, *, has_z: bool
+) -> None:
+    for readout in readouts:
+        where = f"{where_prefix} readout {readout.label!r}"
+        if readout.expr is None and readout.trace is None:
+            raise SpecError(f"{where}: needs at least one of expr= or trace=")
+        if readout.trace is not None and readout.trace not in labels:
+            raise SpecError(
+                f"{where}: trace={readout.trace!r} does not match any trace label "
+                f"({', '.join(sorted(labels))})"
+            )
+        if readout.expr is not None:
+            try:
+                parse(readout.expr)
+            except ExprError as exc:
+                raise SpecError(f"{where}: {exc}") from exc
+            used = _variables(readout.expr)
+            if readout.trace is None and "y" in used:
+                raise SpecError(f"{where}: expression uses y but no trace= was given")
+            if not has_z and "z" in used:
+                raise SpecError(
+                    f"{where}: expression uses z, which only exists inside a VGroup "
+                    "(a single VLine has no redshift to share)"
+                )
+        try:
+            validate_fmt(readout.fmt)
+        except ExprError as exc:
+            raise SpecError(f"{where}: {exc}") from exc
+
+
 def _validate(spec: PlotSpec) -> None:
     if not spec.traces:
         raise SpecError("PlotSpec has no traces")
@@ -175,26 +278,39 @@ def _validate(spec: PlotSpec) -> None:
         if vline.id in seen_ids:
             raise SpecError(f"duplicate vline id {vline.id!r}")
         seen_ids.add(vline.id)
-        for readout in vline.readout:
-            where = f"vline {vline.id!r} readout {readout.label!r}"
-            if readout.expr is None and readout.trace is None:
-                raise SpecError(f"{where}: needs at least one of expr= or trace=")
-            if readout.trace is not None and readout.trace not in labels:
+        _validate_readouts(vline.readout, labels, f"vline {vline.id!r}", has_z=False)
+
+    for group in spec.groups:
+        if group.id in seen_ids:
+            raise SpecError(
+                f"duplicate marker id {group.id!r}: vlines and groups share one id namespace"
+            )
+        seen_ids.add(group.id)
+        if not group.lines:
+            raise SpecError(f"group {group.id!r}: has no lines")
+        if group.z <= -1.0:
+            raise SpecError(f"group {group.id!r}: z must be greater than -1, got {group.z}")
+        if group.style is not None and group.style not in LINE_STYLES:
+            raise SpecError(
+                f"group {group.id!r}: unknown style {group.style!r}; "
+                f"allowed: {', '.join(LINE_STYLES)}"
+            )
+        line_labels: set[str] = set()
+        for line in group.lines:
+            if not line.rest > 0:
                 raise SpecError(
-                    f"{where}: trace={readout.trace!r} does not match any trace label "
-                    f"({', '.join(sorted(labels))})"
+                    f"group {group.id!r}: rest wavelength must be positive, got {line.rest}"
                 )
-            if readout.expr is not None:
-                try:
-                    parse(readout.expr)
-                except ExprError as exc:
-                    raise SpecError(f"{where}: {exc}") from exc
-                if readout.trace is None and "y" in _variables(readout.expr):
-                    raise SpecError(f"{where}: expression uses y but no trace= was given")
-            try:
-                validate_fmt(readout.fmt)
-            except ExprError as exc:
-                raise SpecError(f"{where}: {exc}") from exc
+            label = line.label or f"{line.rest:g}"
+            if label in line_labels:
+                raise SpecError(f"group {group.id!r}: duplicate line label {label!r}")
+            line_labels.add(label)
+        if group.anchor is not None and group.anchor not in line_labels:
+            raise SpecError(
+                f"group {group.id!r}: anchor={group.anchor!r} is not one of its lines "
+                f"({', '.join(sorted(line_labels))})"
+            )
+        _validate_readouts(group.readout, labels, f"group {group.id!r}", has_z=True)
 
 
 def _variables(expression: str) -> set[str]:
@@ -309,6 +425,31 @@ def serialize_plotspec(spec: PlotSpec) -> tuple[dict[str, Any], bytes]:
                 ],
             }
             for vline in spec.vlines
+        ],
+        "groups": [
+            {
+                "id": group.id,
+                "z": float(group.z),
+                "label": group.label or group.id,
+                "draggable": bool(group.draggable),
+                "color": group.color,
+                "style": group.style,
+                "anchor": group.anchor,
+                "lines": [
+                    {"rest": float(line.rest), "label": line.label or f"{line.rest:g}"}
+                    for line in group.lines
+                ],
+                "readout": [
+                    {
+                        "label": readout.label,
+                        "expr": readout.expr,
+                        "trace": readout.trace,
+                        "fmt": readout.fmt,
+                    }
+                    for readout in group.readout
+                ],
+            }
+            for group in spec.groups
         ],
         "payload_bytes": len(payload),
         "payload_sha256": hashlib.sha256(payload).hexdigest(),

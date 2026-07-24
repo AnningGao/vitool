@@ -9,7 +9,8 @@
 //   term   := unary (('*' | '/') unary)*
 //   unary  := '-' unary | '+' unary | power
 //   power  := atom ('**' unary)?          // right-associative
-//   atom   := NUMBER | 'x' | 'y' | FUNC '(' expr ')' | '(' expr ')'
+//   atom   := NUMBER | VAR | FUNC '(' expr ')' | '(' expr ')'
+//   VAR    := x | y | z
 //   FUNC   := log | log10 | exp | sqrt | abs
 //
 // vi/exprcheck.py mirrors this grammar and rejects bad expressions at project
@@ -23,7 +24,8 @@ const FUNCTIONS = {
   abs: Math.abs,
 };
 
-const VARIABLES = ['x', 'y'];
+// `z` is bound only inside a VGroup; vi/spec.py rejects it anywhere else.
+const VARIABLES = ['x', 'y', 'z'];
 
 export class ExprError extends Error {}
 
@@ -176,36 +178,37 @@ export function parse(source) {
 }
 
 /** Evaluate a parsed expression with the given x and y bindings. */
-export function evaluate(node, x, y) {
+export function evaluate(node, x, y, z) {
   switch (node.op) {
     case 'num':
       return node.value;
     case 'var':
-      return node.value === 'x' ? x : y;
+      if (node.value === 'x') return x;
+      return node.value === 'y' ? y : z;
     case 'neg':
-      return -evaluate(node.args[0], x, y);
+      return -evaluate(node.args[0], x, y, z);
     case '+':
-      return evaluate(node.args[0], x, y) + evaluate(node.args[1], x, y);
+      return evaluate(node.args[0], x, y, z) + evaluate(node.args[1], x, y, z);
     case '-':
-      return evaluate(node.args[0], x, y) - evaluate(node.args[1], x, y);
+      return evaluate(node.args[0], x, y, z) - evaluate(node.args[1], x, y, z);
     case '*':
-      return evaluate(node.args[0], x, y) * evaluate(node.args[1], x, y);
+      return evaluate(node.args[0], x, y, z) * evaluate(node.args[1], x, y, z);
     case '/':
-      return evaluate(node.args[0], x, y) / evaluate(node.args[1], x, y);
+      return evaluate(node.args[0], x, y, z) / evaluate(node.args[1], x, y, z);
     case '**':
-      return evaluate(node.args[0], x, y) ** evaluate(node.args[1], x, y);
+      return evaluate(node.args[0], x, y, z) ** evaluate(node.args[1], x, y, z);
     default: {
       const fn = FUNCTIONS[node.op];
       if (!fn) throw new ExprError(`unknown operator '${node.op}'`);
-      return fn(evaluate(node.args[0], x, y));
+      return fn(evaluate(node.args[0], x, y, z));
     }
   }
 }
 
-/** Parse once and return a reusable (x, y) => number closure. */
+/** Parse once and return a reusable (x, y, z) => number closure. */
 export function compile(source) {
   const ast = parse(source);
-  return (x, y) => evaluate(ast, x, y);
+  return (x, y, z) => evaluate(ast, x, y, z);
 }
 
 // --------------------------------------------------------------------------

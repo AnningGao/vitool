@@ -14,7 +14,7 @@ from vi.app import StartupError, validate_project
 from vi.config import ConfigError, load_project
 from vi.plugin import ProjectRuntime
 
-from .conftest import DEFAULT_TOML, GOOD_PLOTTER, ProjectFactory
+from .conftest import DEFAULT_TOML, GOOD_PLOTTER, GROUP_PLOTTER, ProjectFactory
 
 MINIMAL = """
 name = "t"
@@ -172,6 +172,68 @@ def test_startup_check_rejects_an_empty_index(
     runtime = ProjectRuntime(config)
     try:
         with pytest.raises(StartupError, match="contains no objects"):
+            validate_project(runtime)
+    finally:
+        runtime.close()
+
+
+GROUP_TOML = """
+name = "t"
+[data]
+glob = "{data_path}"
+id_column = "TARGETID"
+meta_columns = ["Z"]
+
+[[form.fields]]
+name = "z_vi"
+type = "number"
+source = "{source}"
+fmt = ".4f"
+"""
+
+
+def test_a_form_field_may_bind_to_a_group(
+    make_project: ProjectFactory, demo_fits: Path
+) -> None:
+    config = make_project(
+        plotter=GROUP_PLOTTER,
+        toml=GROUP_TOML.format(data_path=demo_fits, source="group:qso"),
+    )
+    assert config.form[0].source == "group:qso"
+    runtime = ProjectRuntime(config)
+    try:
+        validate_project(runtime)
+    finally:
+        runtime.close()
+
+
+def test_startup_check_rejects_a_form_bound_to_a_missing_group(
+    make_project: ProjectFactory, demo_fits: Path
+) -> None:
+    config = make_project(
+        plotter=GROUP_PLOTTER,
+        toml=GROUP_TOML.format(data_path=demo_fits, source="group:ghost"),
+    )
+    runtime = ProjectRuntime(config)
+    try:
+        with pytest.raises(StartupError, match="has no such group"):
+            validate_project(runtime)
+    finally:
+        runtime.close()
+
+
+def test_a_group_id_is_not_reachable_through_the_vline_namespace(
+    make_project: ProjectFactory, demo_fits: Path
+) -> None:
+    # Groups and vlines share an id namespace in the spec, but a binding still
+    # has to name the right kind: "vline:qso" must not silently find the group.
+    config = make_project(
+        plotter=GROUP_PLOTTER,
+        toml=GROUP_TOML.format(data_path=demo_fits, source="vline:qso"),
+    )
+    runtime = ProjectRuntime(config)
+    try:
+        with pytest.raises(StartupError, match="has no such vline"):
             validate_project(runtime)
     finally:
         runtime.close()

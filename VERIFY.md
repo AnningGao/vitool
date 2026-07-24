@@ -5,7 +5,7 @@ parsers, and the readout interpolation:
 
 ```bash
 conda activate vitool
-pytest -q          # 157 tests, JavaScript suites included via node
+pytest -q          # 181 tests, JavaScript suites included via node
 ruff check . && mypy
 ```
 
@@ -61,16 +61,29 @@ this automatically; otherwise `ssh -L 8000:127.0.0.1:8000 you@host`). Open
    - [ ] Zoom into a region containing no spike: the off-scale count drops to
          zero, because only the visible window counts.
 
-5. **Precision.** With the line selected, `←` and `→` nudge it one pixel,
+5. **Line groups** (`projects/desi/`, two groups: solid **QSO**, dashed **Absorber**).
+   - [ ] Dragging any QSO line moves all six at once; they never change their
+         wavelength ratios, and the grabbed line stays exactly under the pointer.
+   - [ ] The group's `z` readout and its chip both update continuously. Zero requests.
+   - [ ] Grab C IV and drag it to where Ly-α was: the group lands somewhere
+         different than if you had dragged Ly-α there. That difference is the
+         whole point — it is the catastrophic-failure test.
+   - [ ] The Absorber group is drawn dashed and moves independently, even though
+         it shares C IV and Mg II with the QSO group.
+   - [ ] The chips show and hide groups; clicking one makes `←`/`→` nudge it;
+         `g` cycles between them.
+   - [ ] Hiding a group hides its readout box too.
+
+6. **Precision.** With a marker selected, `←` and `→` nudge it one pixel,
    `shift` with them ten. The readouts follow.
 
-6. **Navigation.** `[` and `]`, or the header buttons, step through the index.
+7. **Navigation.** `[` and `]`, or the header buttons, step through the index.
    - [ ] Each object costs exactly **two** requests: one JSON, one
          `application/octet-stream`.
    - [ ] The position counter and the object id in the URL both track.
    - [ ] Reloading the page on a `?id=` URL returns to the same object.
 
-7. **A broken plotter is survivable.** Introduce a deliberate error in the
+8. **A broken plotter is survivable.** Introduce a deliberate error in the
    *second* object only — for example add to `projects/example/plotter.py`:
 
    ```python
@@ -88,7 +101,7 @@ this automatically; otherwise `ssh -L 8000:127.0.0.1:8000 you@host`). Open
    - [ ] `vi serve` refuses to start and prints the traceback. A broken project
          should fail at startup, not on somebody's hundredth spectrum.
 
-8. **Real data** (this cluster only). `projects/desi/` points at the DESI Iron
+9. **Real data** (this cluster only). `projects/desi/` points at the DESI Iron
    file with a 200-target list.
 
    ```bash
@@ -96,8 +109,8 @@ this automatically; otherwise `ssh -L 8000:127.0.0.1:8000 you@host`). Open
    vi serve --project projects/desi --port 8000
    ```
 
-   - [ ] 7781-pixel spectra, four draggable lines (Ly-α, C IV, C III], Mg II), each with its
-         own redshift readout.
+   - [ ] 7781-pixel spectra with two line groups: a solid **QSO** group of six
+         emission lines and a dashed **Absorber** group of three.
    - [ ] Dragging is still visibly instantaneous at that array size.
    - [ ] Per object: ~91 KiB and a few milliseconds server-side.
 

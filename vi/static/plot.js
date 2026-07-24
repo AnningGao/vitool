@@ -14,6 +14,70 @@ const GRAB_RADIUS_PX = 6;
 const TAG_ROWS = 4;
 const TAG_ROW_HEIGHT = 15;
 
+// Assigned in order to groups that did not ask for a style, so several groups
+// stay distinguishable even when their colours are alike.
+const AUTO_STYLES = ['solid', 'dashed', 'dotted', 'dashdot'];
+
+/**
+ * Paint a marker line in one of the four styles.
+ *
+ * The line is a 1-px div rather than a canvas drawing, so "dashed" has to be a
+ * repeating gradient. That is the price of moving a line by a transform instead
+ * of redrawing the chart.
+ */
+function applyLineStyle(el, color, style) {
+  if (style === 'dashed') {
+    el.style.background =
+      `repeating-linear-gradient(to bottom, ${color} 0 7px, transparent 7px 13px)`;
+  } else if (style === 'dotted') {
+    el.style.background =
+      `repeating-linear-gradient(to bottom, ${color} 0 2px, transparent 2px 6px)`;
+  } else if (style === 'dashdot') {
+    el.style.background =
+      `repeating-linear-gradient(to bottom, ${color} 0 9px, transparent 9px 14px, `
+      + `${color} 14px 16px, transparent 16px 21px)`;
+  } else {
+    el.style.background = color;
+  }
+}
+
+/**
+ * The style a group is drawn in: its own choice, or the next one in rotation.
+ *
+ * A lone group stays solid — dashes would only imply a distinction that is not
+ * there. With several, style carries the distinction that colour alone may not.
+ */
+export function groupStyle(spec, index, groupCount) {
+  if (spec.style) return spec.style;
+  return groupCount > 1 ? AUTO_STYLES[index % AUTO_STYLES.length] : 'solid';
+}
+
+/** A short horizontal sample of a group's line style, for the group panel. */
+export function styleSwatch(el, color, style) {
+  if (style === 'solid') {
+    el.style.background = color;
+    return;
+  }
+  const vertical = {
+    dashed: `repeating-linear-gradient(to right, ${color} 0 7px, transparent 7px 13px)`,
+    dotted: `repeating-linear-gradient(to right, ${color} 0 2px, transparent 2px 6px)`,
+    dashdot:
+      `repeating-linear-gradient(to right, ${color} 0 9px, transparent 9px 14px, `
+      + `${color} 14px 16px, transparent 16px 21px)`,
+  };
+  el.style.background = vertical[style] || color;
+}
+
+/** The redshift that puts a rest wavelength at an observed one. */
+export function redshiftFor(observed, rest) {
+  return observed / rest - 1;
+}
+
+/** Where a rest wavelength lands at a given redshift. */
+export function observedAt(rest, z) {
+  return rest * (1 + z);
+}
+
 /** Wrap a hex colour in an alpha channel; pass anything else through unchanged. */
 function withAlpha(color, alpha) {
   if (alpha >= 1) return color;
@@ -198,6 +262,7 @@ export class SpectrumPlot {
     this.readoutEl = readoutEl;
     this.uplot = null;
     this.vlines = [];
+    this.groups = [];
     this.selected = null;
     this.dragging = null;
     this.yLock = null;
@@ -270,6 +335,7 @@ export class SpectrumPlot {
     this.uplot.setScale('x', { min: xmin, max: xmax });
 
     this.buildVLines(meta.vlines || []);
+    this.buildGroups(meta.groups || []);
     this.buildReadoutBox();
     this.positionAll();
     this.updateReadouts();
@@ -379,22 +445,128 @@ export class SpectrumPlot {
       tag.textContent = spec.label || spec.id;
       el.appendChild(tag);
 
-      const readouts = (spec.readout || []).map((r) => ({
-        ...r,
-        fn: r.expr ? compile(r.expr) : null,
-        traceIndex: r.trace ? this.data.traces.findIndex((t) => t.meta.label === r.trace) : -1,
-      }));
-      return { spec, el, tag, x: spec.x, readouts };
+      applyLineStyle(el, spec.color, 'solid');
+      return { spec, el, tag, x: spec.x, readouts: this._compileReadouts(spec.readout) };
     });
     const firstDraggable = this.vlines.find((v) => v.spec.draggable);
     this.select(firstDraggable || null);
   }
 
-  select(vline) {
-    this.selected = vline || null;
+  _compileReadouts(specs) {
+    return (specs || []).map((r) => ({
+      ...r,
+      fn: r.expr ? compile(r.expr) : null,
+      traceIndex: r.trace ? this.data.traces.findIndex((t) => t.meta.label === r.trace) : -1,
+    }));
+  }
+
+  /**
+   * Build the redshift-locked line groups.
+   *
+   * A group holds one redshift and a list of rest wavelengths. Its lines are
+   * derived, never stored: every position is `rest * (1 + z)`, so the whole set
+   * moves the instant `z` changes and can never drift out of step.
+   */
+  buildGroups(specs) {
+    const over = this.uplot.over;
+
+    this.groups = specs.map((spec, gi) => {
+      const style = groupStyle(spec, gi, specs.length);
+      // Label rows are staggered by rest wavelength, which is the on-screen
+      // order too, so adjacent labels within a group never share a row.
+      const rank = new Map();
+      spec.lines
+        .map((line, i) => [line.rest, i])
+        .sort((a, b) => a[0] - b[0])
+        .forEach(([, i], r) => rank.set(i, r % TAG_ROWS));
+
+      const lines = spec.lines.map((line, li) => {
+        const el = document.createElement('div');
+        el.className = 'vi-vline' + (spec.draggable ? ' vi-vline-draggable' : '');
+        applyLineStyle(el, spec.color, style);
+        el.title = `${spec.label} — ${line.label}`;
+
+        const tag = document.createElement('div');
+        tag.className = 'vi-vline-tag';
+        tag.style.color = spec.color;
+        tag.style.top = `${2 + rank.get(li) * TAG_ROW_HEIGHT}px`;
+        tag.textContent = line.label;
+        el.appendChild(tag);
+        over.appendChild(el);
+        return { rest: line.rest, label: line.label, el, tag };
+      });
+
+      const anchorIndex = spec.anchor
+        ? Math.max(0, lines.findIndex((line) => line.label === spec.anchor))
+        : 0;
+      return {
+        spec,
+        style,
+        lines,
+        anchorIndex,
+        z: spec.z,
+        visible: true,
+        readouts: this._compileReadouts(spec.readout),
+      };
+    });
+
+    if (!this.selected) {
+      const firstDraggable = this.groups.find((g) => g.spec.draggable);
+      this.select(firstDraggable || null);
+    }
+  }
+
+  /** Move a whole group so that one of its lines sits at an observed wavelength. */
+  setGroupZ(group, z) {
+    group.z = Math.max(-0.999, z);
+    this.positionGroup(group);
+    this.updateReadouts(group);
+    if (this.onLineMove) this.onLineMove(group);
+  }
+
+  positionGroup(group) {
+    const u = this.uplot;
+    const { min, max } = u.scales.x;
+    const width = u.over.clientWidth;
+    let anyVisible = false;
+    for (const line of group.lines) {
+      const x = observedAt(line.rest, group.z);
+      if (!group.visible || x < min || x > max) {
+        line.el.style.display = 'none';
+        continue;
+      }
+      anyVisible = true;
+      const pos = u.valToPos(x, 'x');
+      line.el.style.display = '';
+      line.el.style.transform = `translateX(${Math.round(pos)}px)`;
+      line.tag.classList.toggle('vi-vline-tag-left', pos > width - 70);
+    }
+    if (group.box) group.box.style.display = anyVisible ? '' : 'none';
+  }
+
+  /** Show or hide a group without losing its redshift. */
+  setGroupVisible(group, visible) {
+    group.visible = visible;
+    if (!visible && this.selected === group) this.select(null);
+    this.positionGroup(group);
+  }
+
+  select(marker) {
+    this.selected = marker || null;
     for (const v of this.vlines) {
       v.el.classList.toggle('vi-vline-selected', v === this.selected);
     }
+    for (const g of this.groups) {
+      for (const line of g.lines) {
+        line.el.classList.toggle('vi-vline-selected', g === this.selected);
+      }
+    }
+    if (this.onSelectionChange) this.onSelectionChange(this.selected);
+  }
+
+  /** Every marker the inspector can act on, groups included. */
+  markers() {
+    return [...this.vlines, ...this.groups];
   }
 
   _afterViewChange() {
@@ -423,6 +595,7 @@ export class SpectrumPlot {
       v.el.style.transform = `translateX(${Math.round(pos)}px)`;
       v.tag.classList.toggle('vi-vline-tag-left', pos > width - 70);
     }
+    for (const g of this.groups) this.positionGroup(g);
   }
 
   /** Move one line to a data-space position, clamped to the visible range. */
@@ -440,10 +613,11 @@ export class SpectrumPlot {
 
   buildReadoutBox() {
     this.readoutEl.textContent = '';
-    for (const v of this.vlines) {
+    for (const v of this.markers()) {
       if (!v.readouts.length) continue;
       const box = document.createElement('div');
       box.className = 'vi-readout';
+      if (v.lines) box.classList.add(`vi-readout-${v.style}`);
 
       const head = document.createElement('span');
       head.className = 'vi-readout-name';
@@ -468,56 +642,92 @@ export class SpectrumPlot {
     }
   }
 
+  /**
+   * Bindings a readout sees: the marker position as `x`, the named trace there
+   * as `y`, and for a group its shared redshift as `z`. A group's `x` is its
+   * anchor line, so the value does not depend on which line was grabbed.
+   */
+  _bindings(marker) {
+    if (marker.lines) {
+      const anchor = marker.lines[marker.anchorIndex];
+      return { x: observedAt(anchor.rest, marker.z), z: marker.z };
+    }
+    return { x: marker.x, z: NaN };
+  }
+
   updateReadouts(only) {
-    for (const v of this.vlines) {
+    for (const v of this.markers()) {
       if (only && v !== only) continue;
       if (!v.cells) continue;
+      const { x, z } = this._bindings(v);
       for (let i = 0; i < v.readouts.length; i += 1) {
         const r = v.readouts[i];
         let y = NaN;
         if (r.traceIndex >= 0) {
           const t = this.data.traces[r.traceIndex];
-          y = interpolateAt(t.xs, t.ys, v.x);
+          y = interpolateAt(t.xs, t.ys, x);
         }
-        const value = r.fn ? r.fn(v.x, y) : y;
+        const value = r.fn ? r.fn(x, y, z) : y;
         v.cells[i].textContent = formatValue(value, r.fmt);
       }
     }
   }
 
-  /** Current position of each vertical line, keyed by id. Phase 2 form binding reads this. */
-  linePositions() {
-    return Object.fromEntries(this.vlines.map((v) => [v.spec.id, v.x]));
+  /** Live state of every marker, keyed by id. Phase 2 form binding reads this. */
+  markerState() {
+    const state = {};
+    for (const v of this.vlines) state[v.spec.id] = { x: v.x };
+    for (const g of this.groups) {
+      state[g.spec.id] = { z: g.z, x: this._bindings(g).x };
+    }
+    return state;
   }
 
-  /** The value a form field bound to `vline:<id>` would take: its first expr readout. */
-  boundValue(vlineId) {
-    const v = this.vlines.find((line) => line.spec.id === vlineId);
-    if (!v) return null;
-    const r = v.readouts.find((readout) => readout.fn);
+  /** The value a form field bound to `vline:<id>` or `group:<id>` would take. */
+  boundValue(markerId) {
+    const marker = this.markers().find((m) => m.spec.id === markerId);
+    if (!marker) return null;
+    const r = marker.readouts.find((readout) => readout.fn);
     if (!r) return null;
+    const { x, z } = this._bindings(marker);
     let y = NaN;
     if (r.traceIndex >= 0) {
       const t = this.data.traces[r.traceIndex];
-      y = interpolateAt(t.xs, t.ys, v.x);
+      y = interpolateAt(t.xs, t.ys, x);
     }
-    return r.fn(v.x, y);
+    return r.fn(x, y, z);
   }
 
   // -- pointer handling --------------------------------------------------
 
+  /** Nearest grabbable marker within the grab radius: a vline, or one line of a group. */
   _hitTest(clientX) {
     if (!this.uplot) return null;
     const rect = this.uplot.over.getBoundingClientRect();
     const px = clientX - rect.left;
     let best = null;
     let bestDist = GRAB_RADIUS_PX;
+
     for (const v of this.vlines) {
       if (!v.spec.draggable || v.el.style.display === 'none') continue;
       const dist = Math.abs(this.uplot.valToPos(v.x, 'x') - px);
       if (dist <= bestDist) {
-        best = v;
+        best = { marker: v, rest: null };
         bestDist = dist;
+      }
+    }
+    for (const g of this.groups) {
+      if (!g.spec.draggable || !g.visible) continue;
+      for (const line of g.lines) {
+        if (line.el.style.display === 'none') continue;
+        const dist = Math.abs(this.uplot.valToPos(observedAt(line.rest, g.z), 'x') - px);
+        if (dist <= bestDist) {
+          // Remember which line was grabbed: the redshift is solved from that
+          // line's rest wavelength, so grabbing C IV and grabbing Ly-alpha put
+          // the group in different places for the same pointer position.
+          best = { marker: g, rest: line.rest };
+          bestDist = dist;
+        }
       }
     }
     return best;
@@ -531,7 +741,7 @@ export class SpectrumPlot {
     event.stopPropagation();
     event.preventDefault();
     this.dragging = hit;
-    this.select(hit);
+    this.select(hit.marker);
     document.body.classList.add('vi-dragging');
     window.addEventListener('pointermove', this._onPointerMove);
     window.addEventListener('pointerup', this._onPointerUp);
@@ -549,7 +759,14 @@ export class SpectrumPlot {
   _onPointerMove(event) {
     if (!this.dragging) return;
     const rect = this.uplot.over.getBoundingClientRect();
-    this.moveTo(this.dragging, this.uplot.posToVal(event.clientX - rect.left, 'x'));
+    const x = this.uplot.posToVal(event.clientX - rect.left, 'x');
+    const { marker, rest } = this.dragging;
+    if (rest === null) {
+      this.moveTo(marker, x);
+    } else {
+      const { min, max } = this.uplot.scales.x;
+      this.setGroupZ(marker, redshiftFor(Math.min(max, Math.max(min, x)), rest));
+    }
   }
 
   _onPointerUp() {
@@ -559,11 +776,18 @@ export class SpectrumPlot {
     window.removeEventListener('pointerup', this._onPointerUp);
   }
 
-  /** Nudge the selected line by whole pixels; the keyboard path to a precise position. */
+  /** Nudge the selected marker by whole pixels; the keyboard path to a precise position. */
   nudgeSelected(pixels) {
     if (!this.selected || !this.uplot) return;
-    const px = this.uplot.valToPos(this.selected.x, 'x') + pixels;
-    this.moveTo(this.selected, this.uplot.posToVal(px, 'x'));
+    const marker = this.selected;
+    if (marker.lines) {
+      const anchor = marker.lines[marker.anchorIndex];
+      const px = this.uplot.valToPos(observedAt(anchor.rest, marker.z), 'x') + pixels;
+      this.setGroupZ(marker, redshiftFor(this.uplot.posToVal(px, 'x'), anchor.rest));
+      return;
+    }
+    const px = this.uplot.valToPos(marker.x, 'x') + pixels;
+    this.moveTo(marker, this.uplot.posToVal(px, 'x'));
   }
 
   /**
@@ -590,6 +814,7 @@ export class SpectrumPlot {
       this.uplot = null;
     }
     this.vlines = [];
+    this.groups = [];
     this.selected = null;
     this.readoutEl.textContent = '';
   }

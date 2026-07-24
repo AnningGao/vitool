@@ -5,7 +5,8 @@
 // at which point ?id= and the arrow buttons become views onto that cursor
 // instead of onto the raw index.
 
-import { SpectrumPlot } from './plot.js';
+import { SpectrumPlot, styleSwatch } from './plot.js';
+import { formatValue } from './expr.js';
 
 const el = (id) => document.getElementById(id);
 
@@ -84,6 +85,7 @@ async function loadObject(objectId) {
     if (!response.ok) throw new Error(`payload fetch failed: ${response.status}`);
     const buffer = await response.arrayBuffer();
     state.plot.render(object.plot, buffer);
+    renderGroupPanel();
     updateClipStatus();
 
     const url = new URL(window.location);
@@ -99,6 +101,81 @@ async function loadObject(objectId) {
   } finally {
     state.busy = false;
   }
+}
+
+/**
+ * The group panel: one chip per redshift-locked group.
+ *
+ * The checkbox shows or hides a group; clicking the chip makes it the one the
+ * arrow keys nudge. The swatch repeats the group's colour and dash pattern so a
+ * chip and its lines in the plot are obviously the same thing.
+ */
+function renderGroupPanel() {
+  const host = el('groups');
+  host.textContent = '';
+  const groups = state.plot.groups;
+  if (!groups.length) return;
+
+  for (const group of groups) {
+    const chip = document.createElement('div');
+    chip.className = 'vi-group';
+
+    const toggle = document.createElement('input');
+    toggle.type = 'checkbox';
+    toggle.checked = group.visible;
+    toggle.title = 'Show this group';
+    toggle.addEventListener('click', (event) => {
+      event.stopPropagation();
+      state.plot.setGroupVisible(group, toggle.checked);
+      refreshGroupPanel();
+    });
+
+    const swatch = document.createElement('span');
+    swatch.className = 'vi-group-swatch';
+    styleSwatch(swatch, group.spec.color, group.style);
+
+    const name = document.createElement('span');
+    name.className = 'vi-group-name';
+    name.style.color = group.spec.color;
+    name.textContent = group.spec.label;
+
+    const z = document.createElement('span');
+    z.className = 'vi-group-z';
+
+    const lines = document.createElement('span');
+    lines.className = 'vi-group-lines';
+    lines.textContent = group.lines.map((line) => line.label).join(' · ');
+
+    chip.append(toggle, swatch, name, z, lines);
+    chip.addEventListener('click', () => {
+      if (!group.visible) return;
+      state.plot.select(group);
+      refreshGroupPanel();
+    });
+    host.appendChild(chip);
+    group.chip = chip;
+    group.zCell = z;
+  }
+  refreshGroupPanel();
+}
+
+/** Update the parts of the panel that change as groups are dragged or selected. */
+function refreshGroupPanel() {
+  for (const group of state.plot.groups) {
+    if (!group.chip) continue;
+    group.chip.classList.toggle('vi-group-active', state.plot.selected === group);
+    group.chip.classList.toggle('vi-group-hidden', !group.visible);
+    group.zCell.textContent = `z = ${formatValue(group.z, '.4f')}`;
+  }
+}
+
+/** Move selection to the next draggable marker, so the keyboard can reach every group. */
+function cycleSelection() {
+  const candidates = state.plot.markers().filter((m) => m.spec.draggable && m.visible !== false);
+  if (!candidates.length) return;
+  const at = candidates.indexOf(state.plot.selected);
+  state.plot.select(candidates[(at + 1) % candidates.length]);
+  refreshGroupPanel();
 }
 
 function updateClipStatus() {
@@ -143,6 +220,9 @@ function onKeyDown(event) {
       el('ylock').classList.remove('active');
       updateClipStatus();
       break;
+    case 'g':
+      cycleSelection();
+      break;
     case '[':
       step(-1);
       break;
@@ -158,6 +238,7 @@ async function boot() {
   state.project = await getJSON('/api/project');
   state.plot = new SpectrumPlot(el('plot'), el('readout'), state.project.plot_options);
   state.plot.onViewChange = updateClipStatus;
+  state.plot.onLineMove = refreshGroupPanel;
 
   el('project-name').textContent = state.project.name;
   document.title = `vitool — ${state.project.name}`;

@@ -99,8 +99,9 @@ class FormField:
         options: Choices, required for ``radio``.
         shortcut: Keyboard keys, one per option for ``radio``, otherwise one key
             that focuses the field.
-        source: ``"vline:<id>"`` to bind the field to a vertical line's live
-            position, so dragging the line to a feature fills the field in.
+        source: ``"vline:<id>"`` or ``"group:<id>"`` to bind the field to a
+            marker's live position, so dragging it to a feature fills the field
+            in. A group supplies its shared redshift.
         fmt: Format spec used when a bound value is written into the field.
     """
 
@@ -264,8 +265,10 @@ def _parse_form(entries: list[dict[str, Any]]) -> tuple[FormField, ...]:
                     f"{where}: {len(shortcut)} shortcuts for {len(options)} options"
                 )
         source = entry.get("source")
-        if source is not None and not str(source).startswith("vline:"):
-            raise ConfigError(f"{where}: source must look like \"vline:<id>\", got {source!r}")
+        if source is not None and not str(source).startswith(("vline:", "group:")):
+            raise ConfigError(
+                f'{where}: source must look like "vline:<id>" or "group:<id>", got {source!r}'
+            )
         fmt = str(entry.get("fmt", ".4g"))
         try:
             validate_fmt(fmt)

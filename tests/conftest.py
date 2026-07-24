@@ -53,6 +53,34 @@ def plot(data):
     )
 """
 
+GROUP_PLOTTER = """
+import numpy as np
+from vi.spec import GroupLine, PlotSpec, Readout, Trace, VGroup
+
+QSO = [("Ly-alpha", 1215.67), ("C IV", 1549.48), ("Mg II", 2798.75)]
+ABSORBER = [("C IV", 1549.48), ("Mg II", 2798.75)]
+
+def plot(data):
+    with np.errstate(divide="ignore"):
+        sigma = np.where(data["ivar"] > 0, data["ivar"] ** -0.5, np.inf)
+    readout = [Readout(label="z", expr="z", fmt=".4f"),
+               Readout(label="lambda", expr="x", fmt=".2f"),
+               Readout(label="flux", trace="flux", fmt=".3g")]
+    return PlotSpec(
+        traces=[
+            Trace(x=data["wave"], y=data["flux"], label="flux"),
+            Trace(x=data["wave"], y=sigma, label="sigma", color="#cc0000", alpha=0.4),
+        ],
+        groups=[
+            VGroup(id="qso", z=data["z"], label="QSO", anchor="Ly-alpha",
+                   lines=[GroupLine(rest=r, label=n) for n, r in QSO], readout=readout),
+            VGroup(id="absorber", z=data["z"] * 0.6, label="Absorber", anchor="C IV",
+                   lines=[GroupLine(rest=r, label=n) for n, r in ABSORBER], readout=readout),
+        ],
+        xlabel="wavelength", ylabel="flux",
+    )
+"""
+
 DEFAULT_TOML = """
 name = "{name}"
 

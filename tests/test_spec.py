@@ -3,11 +3,21 @@
 from __future__ import annotations
 
 import hashlib
+from typing import Any
 
 import numpy as np
 import pytest
 
-from vi.spec import PlotSpec, Readout, SpecError, Trace, VLine, serialize_plotspec
+from vi.spec import (
+    GroupLine,
+    PlotSpec,
+    Readout,
+    SpecError,
+    Trace,
+    VGroup,
+    VLine,
+    serialize_plotspec,
+)
 
 
 def _wave() -> np.ndarray:
@@ -164,6 +174,130 @@ def _with_readout(readout: Readout) -> PlotSpec:
 def test_malformed_readouts_are_rejected(readout: Readout, message: str) -> None:
     with pytest.raises(SpecError, match=message):
         serialize_plotspec(_with_readout(readout))
+
+
+def _group_spec(**kwargs: Any) -> PlotSpec:
+    wave = _wave()
+    group = VGroup(
+        id="qso",
+        z=2.5,
+        lines=[GroupLine(rest=1215.67, label="Ly-alpha"), GroupLine(rest=1549.48, label="C IV")],
+        **kwargs,
+    )
+    return PlotSpec(traces=[Trace(x=wave, y=wave, label="flux")], groups=[group])
+
+
+def test_groups_serialize_rest_wavelengths_not_positions() -> None:
+    meta, _ = serialize_plotspec(_group_spec(readout=[Readout(label="z", expr="z", fmt=".4f")]))
+    group = meta["groups"][0]
+    # Positions are the browser's to derive: sending them would let the group
+    # drift out of step with its own redshift.
+    assert group["z"] == 2.5
+    assert [line["rest"] for line in group["lines"]] == [1215.67, 1549.48]
+    assert all("x" not in line for line in group["lines"])
+    assert group["style"] is None  # the browser assigns one per group
+
+
+def test_a_line_may_belong_to_several_groups() -> None:
+    wave = _wave()
+    civ = GroupLine(rest=1549.48, label="C IV")
+    spec = PlotSpec(
+        traces=[Trace(x=wave, y=wave, label="flux")],
+        groups=[
+            VGroup(id="qso", z=2.5, lines=[civ, GroupLine(rest=1215.67, label="Ly-alpha")]),
+            VGroup(id="absorber", z=1.1, lines=[civ, GroupLine(rest=2798.75, label="Mg II")]),
+        ],
+    )
+    meta, _ = serialize_plotspec(spec)
+    assert [g["z"] for g in meta["groups"]] == [2.5, 1.1]
+    assert all(any(line["rest"] == 1549.48 for line in g["lines"]) for g in meta["groups"])
+
+
+def test_group_line_labels_default_to_the_rest_wavelength() -> None:
+    wave = _wave()
+    spec = PlotSpec(
+        traces=[Trace(x=wave, y=wave, label="flux")],
+        groups=[VGroup(id="g", z=1.0, lines=[GroupLine(rest=1215.67)])],
+    )
+    meta, _ = serialize_plotspec(spec)
+    assert meta["groups"][0]["lines"][0]["label"] == "1215.67"
+
+
+def test_z_is_available_in_a_group_readout() -> None:
+    serialize_plotspec(
+        _group_spec(readout=[Readout(label="lambda", expr="1215.67*(1 + z)", fmt=".2f")])
+    )
+
+
+def test_z_is_rejected_outside_a_group() -> None:
+    wave = _wave()
+    spec = PlotSpec(
+        traces=[Trace(x=wave, y=wave, label="flux")],
+        vlines=[VLine(id="lya", x=4000.0, readout=[Readout(label="bad", expr="z")])],
+    )
+    with pytest.raises(SpecError, match="uses z, which only exists inside a VGroup"):
+        serialize_plotspec(spec)
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "message"),
+    [
+        ({"style": "wiggly"}, "unknown style"),
+        ({"anchor": "O VI"}, "anchor='O VI' is not one of its lines"),
+        ({"readout": [Readout(label="bad", expr="sin(z)")]}, "unknown name"),
+    ],
+)
+def test_malformed_groups_are_rejected(kwargs: dict[str, Any], message: str) -> None:
+    with pytest.raises(SpecError, match=message):
+        serialize_plotspec(_group_spec(**kwargs))
+
+
+def test_empty_group_is_rejected() -> None:
+    wave = _wave()
+    spec = PlotSpec(
+        traces=[Trace(x=wave, y=wave, label="flux")],
+        groups=[VGroup(id="g", z=1.0, lines=[])],
+    )
+    with pytest.raises(SpecError, match="has no lines"):
+        serialize_plotspec(spec)
+
+
+@pytest.mark.parametrize(("z", "rest"), [(-1.0, 1215.67), (-2.0, 1215.67), (1.0, 0.0)])
+def test_unphysical_group_values_are_rejected(z: float, rest: float) -> None:
+    wave = _wave()
+    spec = PlotSpec(
+        traces=[Trace(x=wave, y=wave, label="flux")],
+        groups=[VGroup(id="g", z=z, lines=[GroupLine(rest=rest)])],
+    )
+    with pytest.raises(SpecError, match="must be"):
+        serialize_plotspec(spec)
+
+
+def test_a_group_may_not_reuse_a_vline_id() -> None:
+    wave = _wave()
+    spec = PlotSpec(
+        traces=[Trace(x=wave, y=wave, label="flux")],
+        vlines=[VLine(id="lya", x=4000.0)],
+        groups=[VGroup(id="lya", z=1.0, lines=[GroupLine(rest=1215.67)])],
+    )
+    with pytest.raises(SpecError, match="vlines and groups share one id namespace"):
+        serialize_plotspec(spec)
+
+
+def test_duplicate_line_labels_within_a_group_are_rejected() -> None:
+    wave = _wave()
+    spec = PlotSpec(
+        traces=[Trace(x=wave, y=wave, label="flux")],
+        groups=[
+            VGroup(
+                id="g",
+                z=1.0,
+                lines=[GroupLine(rest=1215.67, label="Ly"), GroupLine(rest=1216.0, label="Ly")],
+            )
+        ],
+    )
+    with pytest.raises(SpecError, match="duplicate line label"):
+        serialize_plotspec(spec)
 
 
 def test_duplicate_vline_ids_are_rejected() -> None:

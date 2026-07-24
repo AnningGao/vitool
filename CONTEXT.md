@@ -36,8 +36,17 @@ vocabulary stays stable as the phases land.
 - **Trace** — one curve of the plot, identified by its label, which is also how
   a readout refers to it.
 - **Vertical line** — a marker at a wavelength, optionally draggable. The
-  analogue of matplotlib's `axvline`, and the tool's only positional
-  measurement instrument.
+  analogue of matplotlib's `axvline`, positioned and moved on its own.
+- **Line group** — a set of features given at *rest* wavelength that share one
+  redshift and move as a unit: dragging any member re-solves the redshift from
+  that member's rest wavelength and places every member accordingly. A group is
+  an instrument for testing an identification, not for marking a position — if
+  the other lines land on features too, the redshift is right. The same rest
+  wavelength may belong to several groups (a transition seen in the object's own
+  emission and again in a foreground absorber); those are independent lines that
+  happen to coincide at rest.
+- **Anchor** — the line of a group that a readout's observed wavelength refers
+  to, so a group's numbers do not depend on which member was grabbed.
 - **Readout** — one live number shown beside a vertical line: either a trace
   interpolated at the line's position, or a formula in that position, or both.
   A readout's formula is authored in Python but evaluated in the browser.

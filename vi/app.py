@@ -60,20 +60,24 @@ def validate_project(runtime: ProjectRuntime) -> None:
             f"during {rendered.error['stage']}():\n\n{rendered.error['traceback']}"
         )
 
-    vlines = {v["id"]: v for v in rendered.meta["vlines"]}
+    markers = {
+        "vline": {v["id"]: v for v in rendered.meta["vlines"]},
+        "group": {g["id"]: g for g in rendered.meta["groups"]},
+    }
     for field in runtime.config.form:
         if field.source is None:
             continue
-        vline_id = field.source.split(":", 1)[1]
-        vline = vlines.get(vline_id)
-        if vline is None:
+        kind, marker_id = field.source.split(":", 1)
+        marker = markers[kind].get(marker_id)
+        if marker is None:
+            available = ", ".join(markers[kind]) or "none"
             raise StartupError(
                 f"form field {field.name!r} binds to source {field.source!r}, but the plot "
-                f"has no such vline (it has: {', '.join(vlines) or 'none'})"
+                f"has no such {kind} (it has: {available})"
             )
-        if not any(readout["expr"] for readout in vline["readout"]):
+        if not any(readout["expr"] for readout in marker["readout"]):
             raise StartupError(
-                f"form field {field.name!r} binds to vline {vline_id!r}, which has no readout "
+                f"form field {field.name!r} binds to {kind} {marker_id!r}, which has no readout "
                 "with an expr= to derive the value from"
             )
     log.info(

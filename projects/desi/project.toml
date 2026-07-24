@@ -41,8 +41,10 @@ type     = "radio"
 options  = ["lya", "civ", "none"]
 shortcut = ["q", "w", "e"]
 
+# Bound to the QSO line group: drag any of its lines onto a feature and the
+# whole group follows at one shared redshift, which is the value recorded here.
 [[form.fields]]
 name   = "z_vi"
 type   = "number"
-source = "vline:lya"
+source = "group:qso"
 fmt    = ".4f"
