@@ -5,7 +5,7 @@ parsers, and the readout interpolation:
 
 ```bash
 conda activate vitool
-pytest -q          # 181 tests, JavaScript suites included via node
+pytest -q          # 247 tests, JavaScript suites included via node
 ruff check . && mypy
 ```
 
@@ -114,7 +114,46 @@ this automatically; otherwise `ssh -L 8000:127.0.0.1:8000 you@host`). Open
    - [ ] Dragging is still visibly instantaneous at that array size.
    - [ ] Per object: ~91 KiB and a few milliseconds server-side.
 
-## Not in Phase 1
+## Phase 2 — the record
 
-No annotation form, no saving, no users, no cursor. The page says so. If
-anything on screen looks like it recorded a judgement, that is a bug.
+10. **Recording.** Answer the form and press `Enter`.
+    - [ ] The page advances and the header's inspection count for the *new*
+          object is shown (the one you just recorded is now behind you).
+    - [ ] `[` back: the form is filled with what you recorded, and a green
+          banner says when.
+    - [ ] The `z_vi` field followed the QSO group while you dragged it, and
+          typing over it stops it following.
+    - [ ] Leaving a radio unanswered and pressing `Enter` does not record.
+
+11. **Revising.** On an object you have already recorded, press `Enter` again.
+    - [ ] A confirmation appears showing the previous answer; cancelling records
+          nothing.
+    - [ ] Confirming replaces the answer. `grep submit var/events.jsonl` shows
+          **both**, oldest first.
+
+12. **Undo.** Press `u` on a recorded object.
+    - [ ] The record clears, the count drops, and the cursor does **not** move.
+    - [ ] The log gained a `revert` line; the original `submit` is still there.
+    - [ ] Undoing a revised record restores the earlier answer rather than
+          clearing it. A second undo then clears it.
+
+13. **Resume (§12 acceptance).** With a few objects recorded, `kill -9` the
+    server, then start it again.
+    - [ ] You land on exactly the object you were on, not the first unanswered one.
+    - [ ] Every prior answer is intact.
+    - [ ] Now delete `var/vi.sqlite*` entirely and restart: same result, because
+          the database is rebuilt from the log.
+
+14. **Rebuild (§12 acceptance).**
+
+    ```bash
+    vi rebuild --project projects/desi --into /tmp/check.sqlite
+    ```
+
+    - [ ] Every table in `/tmp/check.sqlite` matches the live `vi.sqlite`
+          (`users`, `events`, `results`, `cursor`, `inspections`).
+
+## Not yet
+
+No login, no per-user assignment, no admin view, no export — Phase 3. Everything
+is recorded as the single `local` account.

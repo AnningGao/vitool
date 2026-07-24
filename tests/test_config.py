@@ -67,6 +67,69 @@ def test_bad_plot_section_is_rejected(
         make_project(toml=toml, index=False)
 
 
+def test_assignment_and_store_defaults(make_project: ProjectFactory, demo_fits: Path) -> None:
+    config = make_project(toml=MINIMAL.format(data_path=demo_fits), index=False)
+    assert config.assignment.inspections == 1
+    assert config.assignment.order == "index"
+    assert config.store.db == config.root / "var" / "vi.sqlite"
+    assert config.store.log == config.root / "var" / "events.jsonl"
+
+
+def test_assignment_section_is_parsed(make_project: ProjectFactory, demo_fits: Path) -> None:
+    toml = MINIMAL.format(data_path=demo_fits) + (
+        '\n[assignment]\ninspections = 3\norder = "shuffle"\n'
+        '\n[store]\ndb = "state/vi.sqlite"\nlog = "state/events.jsonl"\n'
+    )
+    config = make_project(toml=toml, index=False)
+    assert config.assignment.inspections == 3
+    assert config.assignment.order == "shuffle"
+    assert config.store.log == config.root / "state" / "events.jsonl"
+
+
+@pytest.mark.parametrize(
+    ("section", "message"),
+    [
+        ('[assignment]\ninspections = 0\n', "positive integer"),
+        ('[assignment]\ninspections = -2\n', "positive integer"),
+        ('[assignment]\ninspections = 1.5\n', "positive integer"),
+        ('[assignment]\norder = "random"\n', 'must be "index" or "shuffle"'),
+        ('[assignment]\ninspection = 2\n', "unknown key"),
+        ('[store]\npath = "x"\n', "unknown key"),
+    ],
+)
+def test_bad_assignment_or_store_is_rejected(
+    make_project: ProjectFactory, demo_fits: Path, section: str, message: str
+) -> None:
+    toml = MINIMAL.format(data_path=demo_fits) + "\n" + section
+    with pytest.raises(ConfigError, match=message):
+        make_project(toml=toml, index=False)
+
+
+@pytest.mark.parametrize("key", ["r", "y", "c", "g", "u", "s", "[", "]", "Enter"])
+def test_a_shortcut_colliding_with_a_plot_key_is_rejected(
+    make_project: ProjectFactory, demo_fits: Path, key: str
+) -> None:
+    # Silently doing two things at once would be much harder to notice than a
+    # startup error, and one of the two things records a judgement.
+    toml = MINIMAL.format(data_path=demo_fits) + (
+        f'\n[[form.fields]]\nname="q"\ntype="radio"\noptions=["a","b"]\n'
+        f'shortcut=["{key}","x"]\n'
+    )
+    with pytest.raises(ConfigError, match="is reserved by the plot"):
+        make_project(toml=toml, index=False)
+
+
+def test_two_fields_may_not_claim_the_same_shortcut(
+    make_project: ProjectFactory, demo_fits: Path
+) -> None:
+    toml = MINIMAL.format(data_path=demo_fits) + (
+        '\n[[form.fields]]\nname="a"\ntype="radio"\noptions=["x"]\nshortcut=["1"]\n'
+        '\n[[form.fields]]\nname="b"\ntype="radio"\noptions=["y"]\nshortcut=["1"]\n'
+    )
+    with pytest.raises(ConfigError, match="already used by field 'a'"):
+        make_project(toml=toml, index=False)
+
+
 @pytest.mark.parametrize(
     ("mutation", "message"),
     [

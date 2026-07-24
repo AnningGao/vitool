@@ -60,7 +60,9 @@ def get_project(request: Request) -> dict[str, Any]:
         "index": runtime.index.meta(),
         "form": _form_definition(request),
         "plot_options": _plot_options(request),
-        "phase": 1,
+        "progress": request.app.state.store.progress(),
+        "user": request.app.state.user_name,
+        "phase": 2,
     }
 
 

@@ -1,7 +1,7 @@
-"""Command line entry point: ``vi index``, ``vi serve``, ``vi demo-data``.
+"""Command line entry point: ``vi index``, ``vi serve``, ``vi rebuild``, ``vi demo-data``.
 
-Phase 2 and 3 add ``vi rebuild``, ``vi adduser`` and ``vi export``; they are not
-stubbed here, so ``vi --help`` only ever lists what actually works.
+Phase 3 adds ``vi adduser`` and ``vi export``; they are not stubbed here, so
+``vi --help`` only ever lists what actually works.
 """
 
 from __future__ import annotations
@@ -45,6 +45,22 @@ def _cmd_serve(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_rebuild(args: argparse.Namespace) -> int:
+    from vi.eventlog import LogError
+    from vi.store import rebuild_from_log
+
+    config = load_project(args.project)
+    target = args.into or config.store.db
+    print(f"replaying {config.store.log}")
+    try:
+        count = rebuild_from_log(config.store.log, target)
+    except LogError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+    print(f"rebuilt {target} from {count} events")
+    return 0
+
+
 def _cmd_demo_data(args: argparse.Namespace) -> int:
     from vi.demodata import write_demo_fits
 
@@ -69,6 +85,17 @@ def build_parser() -> argparse.ArgumentParser:
     serve.add_argument("--port", type=int, default=8000)
     serve.add_argument("--log-level", default="info")
     serve.set_defaults(func=_cmd_serve)
+
+    rebuild = sub.add_parser(
+        "rebuild", help="rebuild vi.sqlite from events.jsonl alone (the log is the record)"
+    )
+    rebuild.add_argument("--project", required=True, type=Path, help="project directory")
+    rebuild.add_argument(
+        "--into",
+        type=Path,
+        help="write here instead of the project's vi.sqlite, e.g. to compare the two",
+    )
+    rebuild.set_defaults(func=_cmd_rebuild)
 
     demo = sub.add_parser("demo-data", help="write synthetic spectra for the example project")
     demo.add_argument("--out", required=True, type=Path)

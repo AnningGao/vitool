@@ -25,11 +25,13 @@ def client(make_project: ProjectFactory) -> TestClient:
         yield test_client
 
 
-def test_project_endpoint_reports_the_form_without_rendering_it(client: TestClient) -> None:
+def test_project_endpoint_describes_the_campaign(client: TestClient) -> None:
     body = client.get("/api/project").json()
     assert body["name"] == "t"
     assert body["count"] == 6
-    assert body["phase"] == 1
+    assert body["phase"] == 2
+    assert body["user"] == "local"
+    assert body["progress"]["objects"] == 6
     assert [f["name"] for f in body["form"]] == ["quality", "z_vi"]
     assert body["form"][1]["source"] == "vline:lya"
     # y scaling is view state, so the server only supplies the default the

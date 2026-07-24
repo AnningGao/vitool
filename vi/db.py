@@ -1,10 +1,17 @@
-"""SQLite access for the object index.
+"""SQLite access for the two databases.
 
-Phase 1 has exactly one database, ``index.sqlite``, and it is *derived* state:
-``vi index`` can always rebuild it from the FITS files and the id list.  The
-runtime database that holds irreplaceable human judgements (``vi.sqlite`` and
-its append-only JSONL companion) arrives in Phase 2 and gets much stronger
-guarantees; nothing here should be taken as the pattern for it.
+``index.sqlite`` is *derived* state: ``vi index`` can always rebuild it from the
+FITS files and the id list, so losing it costs a minute.
+
+``vi.sqlite`` holds annotation results, which are irreplaceable human labour.
+It is nonetheless also derived — from ``events.jsonl``, which is the real record
+(see :mod:`vi.eventlog`).  That is deliberate: a database can be corrupted by a
+bug in this code, whereas an append-only text file that is only ever opened in
+``"a"`` mode is very hard to damage.  ``vi rebuild`` reconstructs every table
+here from that log alone.
+
+The ``events`` table is append-only, enforced by triggers rather than by
+convention, because the cost of being wrong is somebody's afternoon.
 """
 
 from __future__ import annotations
@@ -14,7 +21,13 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
-__all__ = ["INDEX_SCHEMA", "connect", "open_index"]
+__all__ = [
+    "INDEX_SCHEMA",
+    "RUNTIME_SCHEMA",
+    "connect",
+    "open_index",
+    "open_runtime",
+]
 
 INDEX_SCHEMA = """
 CREATE TABLE IF NOT EXISTS objects (
@@ -30,6 +43,71 @@ CREATE INDEX IF NOT EXISTS objects_order ON objects (order_index);
 CREATE TABLE IF NOT EXISTS index_meta (
     key   TEXT PRIMARY KEY,
     value TEXT NOT NULL
+);
+"""
+
+
+RUNTIME_SCHEMA = """
+CREATE TABLE IF NOT EXISTS users (
+    id            INTEGER PRIMARY KEY,
+    name          TEXT NOT NULL UNIQUE,
+    password_hash TEXT NOT NULL DEFAULT '',
+    role          TEXT NOT NULL CHECK (role IN ('inspector', 'manager'))
+);
+
+CREATE TABLE IF NOT EXISTS assignments (
+    user_id     INTEGER NOT NULL REFERENCES users (id),
+    object_id   TEXT NOT NULL,
+    order_index INTEGER NOT NULL,
+    PRIMARY KEY (user_id, object_id)
+);
+CREATE INDEX IF NOT EXISTS assignments_order ON assignments (user_id, order_index);
+
+-- Append-only. The triggers below are the guarantee; the rest of the code is
+-- merely well behaved.
+CREATE TABLE IF NOT EXISTS events (
+    id           INTEGER PRIMARY KEY,
+    user_id      INTEGER NOT NULL,
+    object_id    TEXT,
+    ts           TEXT NOT NULL,
+    kind         TEXT NOT NULL,
+    payload_json TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS events_object ON events (user_id, object_id);
+
+CREATE TRIGGER IF NOT EXISTS events_no_update
+BEFORE UPDATE ON events
+BEGIN
+    SELECT RAISE(ABORT, 'events is append-only: UPDATE is not allowed');
+END;
+
+CREATE TRIGGER IF NOT EXISTS events_no_delete
+BEFORE DELETE ON events
+BEGIN
+    SELECT RAISE(ABORT, 'events is append-only: DELETE is not allowed');
+END;
+
+-- Materialized from events; safe to drop and rebuild at any time.
+CREATE TABLE IF NOT EXISTS results (
+    user_id      INTEGER NOT NULL REFERENCES users (id),
+    object_id    TEXT NOT NULL,
+    event_id     INTEGER NOT NULL REFERENCES events (id),
+    ts           TEXT NOT NULL,
+    payload_json TEXT NOT NULL,
+    PRIMARY KEY (user_id, object_id)
+);
+CREATE INDEX IF NOT EXISTS results_object ON results (object_id);
+
+CREATE TABLE IF NOT EXISTS cursor (
+    user_id     INTEGER PRIMARY KEY REFERENCES users (id),
+    order_index INTEGER NOT NULL
+);
+
+-- How many distinct inspectors have recorded a judgement on each object.
+-- Also materialized: it is a count over `results` and never a source of truth.
+CREATE TABLE IF NOT EXISTS inspections (
+    object_id TEXT PRIMARY KEY,
+    n_done    INTEGER NOT NULL
 );
 """
 
@@ -73,3 +151,22 @@ def open_index(path: str | Path, *, create: bool = False) -> Iterator[sqlite3.Co
         yield conn
     finally:
         conn.close()
+
+
+def open_runtime(path: str | Path) -> sqlite3.Connection:
+    """Open (creating if needed) the runtime database and apply its schema.
+
+    Unlike :func:`open_index` this always creates: the runtime store starts
+    empty on a project's first run, and an absent file is normal rather than a
+    sign that a build step was skipped.
+
+    Args:
+        path: Path to ``vi.sqlite``.
+
+    Returns:
+        An open connection with the schema in place.
+    """
+    conn = connect(path, create=True)
+    conn.executescript(RUNTIME_SCHEMA)
+    conn.commit()
+    return conn

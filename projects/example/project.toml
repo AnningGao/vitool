@@ -15,9 +15,21 @@ meta_columns = ["Z", "SNR"]
 [index]
 path = "var/index.sqlite"
 
-# Parsed and validated in Phase 1, rendered in Phase 2. `source` binds a field to
-# a vertical line: dragging the line to a feature fills the field in, so nothing
-# has to be transcribed by hand.
+# How many *distinct* inspectors must judge each object, and in what order they
+# work through them. `order = "index"` keeps the campaign order; with an id_list
+# that is usually a ranking and worth preserving.
+[assignment]
+inspections = 1
+order       = "index"
+
+# Where the record lives. events.jsonl is the record — back that up; vi.sqlite is
+# rebuilt from it by `vi rebuild`.
+[store]
+db  = "var/vi.sqlite"
+log = "var/events.jsonl"
+
+# The annotation form. `source` binds a field to a marker: dragging the line to a
+# feature fills the field in, so nothing has to be transcribed by hand.
 [[form.fields]]
 name     = "quality"
 type     = "radio"

@@ -73,11 +73,25 @@ vocabulary stays stable as the phases land.
   what order. Deterministic: the same inspector always sees the same sequence.
 - **Cursor** — an inspector's position in their assignment; what "resume"
   restores.
-- **Event** — one appended, immutable fact: a judgement submitted, a **revert**
-  issued. Events are the only source of truth. Nothing is ever updated or
-  deleted; a correction is a new event referring to an earlier one.
+- **Event** — one appended, immutable fact: an account created, a cursor moved, a
+  judgement submitted, an object skipped, a record reverted. The events are the
+  only source of truth. Nothing is ever updated or deleted; a correction is a new
+  event referring to an earlier one.
+- **Judgement** — an inspector's recorded answer for one object: the values of
+  the annotation form, and nothing else. A **skip** is deliberately not a
+  judgement — it says "I am not answering this", which is a different statement
+  from any answer — and does not count towards an object's inspections.
+- **Revision** — replacing one's own earlier judgement with a later one. Both
+  survive in the events; only the later is the current answer.
+- **Undo** — withdrawing one's own judgement, recorded as a **revert** naming the
+  event it withdraws. Undoing a revision restores what that revision replaced,
+  because withdrawing a correction is not the same as withdrawing the judgement.
 - **Result** — the current judgement for one object by one inspector, derived by
   replaying events. Disposable, because it can always be rematerialized.
+- **Inspections** — how many *distinct* inspectors have recorded a judgement on
+  an object, against the **target** the project asks for. A campaign is complete
+  when every object has reached its target; with fewer accounts than the target,
+  it cannot, and the counts say so rather than stalling silently.
 - **Prefetch** — objects rendered ahead of an inspector's cursor to hide
   latency. A pure cache: it holds no state of record, and dropping it changes
   nothing the system knows.

@@ -4,10 +4,11 @@ A general-purpose tool for collaborative visual inspection of one-dimensional
 astronomical spectra. Several inspectors work through the same dataset from
 their own browsers; every judgement is attributable, resumable and auditable.
 
-**Status: Phase 1 of four.** What works today is the plotting core — index a set
-of spectra, serve them, zoom, and drag a marker line with a live readout.
-Nothing is recorded yet. See [Build phases](#build-phases) and
-[demand.md](demand.md), the authoritative specification.
+**Status: Phase 2 of four.** You can index a set of spectra, serve them, inspect
+them, and record a judgement for each — with a resumable cursor, an append-only
+event log, and undo. Multiple users, logins and the admin view are Phase 3. See
+[Build phases](#build-phases) and [demand.md](demand.md), the authoritative
+specification.
 
 ---
 
@@ -23,7 +24,9 @@ vi serve --project projects/example --port 8000
 ```
 
 Open <http://127.0.0.1:8000>. Drag the red Ly-α line and watch the readouts;
-drag anywhere else to zoom in wavelength.
+drag anywhere else to zoom in wavelength; answer the form and press `Enter` to
+record it and move on. Close the browser and come back — you resume where you
+left off.
 
 Working over SSH (an HPC login node, a VPS): keep `--host 127.0.0.1` and forward
 the port — VS Code does this automatically, otherwise
@@ -215,6 +218,81 @@ clip_headroom   = 0.5    # pad by half the trimmed range; larger clips less
 clip_window     = 5      # a feature this wide is never clipped
 ```
 
+### Recording judgements
+
+The form is declared in `project.toml` and rendered from that declaration; there
+is no per-project UI code. A field with `source` follows a marker live, so
+dragging a line onto a feature fills the redshift in — transcription is where
+digits get transposed.
+
+```toml
+[[form.fields]]
+name     = "quality"
+type     = "radio"                # radio | number | text | checkbox
+options  = ["good", "uncertain", "bad"]
+shortcut = ["1", "2", "3"]        # one key per option
+
+[[form.fields]]
+name   = "z_vi"
+type   = "number"
+source = "group:qso"              # or "vline:lya" — follows the marker as you drag
+fmt    = ".4f"
+```
+
+Typing in a bound field detaches it: an inspector who overrides the marker means
+it, and having the next drag silently undo their edit would be worse than the
+convenience is worth.
+
+Every value is validated **server-side** against these definitions before it
+reaches the log. The browser checks the same things, but it is a convenience,
+not a gatekeeper. A shortcut colliding with a key the plot already owns
+(`r y c g u s [ ] Enter ← →`) is a startup error, not a key that quietly does
+two things.
+
+**Revising.** Recording an object you have already recorded is refused until you
+confirm — the server returns 409 and the page asks. Both answers stay in the log.
+
+**Undo** (`u`) appends a `revert` rather than deleting anything. If the record
+had been revised, undo restores the earlier answer: you withdrew the correction,
+not the whole judgement. Undo does not move the cursor.
+
+**Skip** (`s`) moves on without recording. A skip is explicitly not a judgement
+and does not count towards an object's inspections.
+
+### Assignment and progress
+
+```toml
+[assignment]
+inspections = 1        # how many *distinct* inspectors must judge each object
+order       = "index"  # campaign order (an id_list is usually rank-ordered)
+# order     = "shuffle"  # stable per-user hash; decorrelates fatigue from rank
+```
+
+`inspections = 3` means three different people must judge every object; the
+header shows `2 / 3 inspected` for the object in front of you and
+`/api/project` reports campaign totals. If the project has fewer accounts than
+the target, no object can reach it — `vi serve` says so at startup rather than
+leaving you to infer it from a counter that never moves.
+
+Assignment is *derived*, never recorded: re-index a campaign with more objects
+and the work lists extend to cover them, without touching any existing result.
+
+### Durability
+
+`var/events.jsonl` is the record; `var/vi.sqlite` is a materialized view of it.
+Every event is appended and flushed to the log *before* it reaches the database,
+`events` is append-only (enforced by triggers), and corrections are appends
+rather than edits. Delete `vi.sqlite` and the next start rebuilds it; or do it
+explicitly:
+
+```bash
+vi rebuild --project projects/example
+vi rebuild --project projects/example --into /tmp/check.sqlite   # compare, don't replace
+```
+
+**Back up `events.jsonl`.** Everything else in the system can be regenerated.
+See [docs/adr/0003-the-log-is-the-record.md](docs/adr/0003-the-log-is-the-record.md).
+
 ### Readout expressions
 
 `Readout.expr` is a string, because it is evaluated in the browser. The grammar
@@ -288,9 +366,10 @@ outright fails immediately and loudly.
 |---|---|
 | `vi index --project P` | Scan the project's FITS files into `index.sqlite`. |
 | `vi serve --project P` | Run the inspection server. |
+| `vi rebuild --project P` | Rebuild `vi.sqlite` from `events.jsonl` alone. |
 | `vi demo-data --out F` | Write synthetic spectra to try the tool with. |
 
-`vi rebuild`, `vi adduser` and `vi export` arrive with Phases 2 and 3.
+`vi adduser` and `vi export` arrive with Phase 3.
 
 ---
 
@@ -301,18 +380,22 @@ outright fails immediately and loudly.
 | drag on a line | move it |
 | drag elsewhere | zoom to a wavelength range |
 | `r`, double-click | reset the zoom |
+| `Enter` | record the form and advance |
+| `s` | skip this object without recording |
+| `u` | undo your record for this object |
 | `c` | clip sky-residual spikes out of the y range |
 | `y` | lock / unlock the y range |
 | `←` `→` | nudge the selected marker one pixel (`shift` for ten) |
 | `g` | select the next line group |
 | `[` `]` | previous / next object |
+| per-project | the form's own `shortcut` keys |
 
 ---
 
 ## Development
 
 ```bash
-pytest              # 181 tests, including the JavaScript suites via node
+pytest              # 247 tests, including the JavaScript suites via node
 ruff check . && mypy
 node tests/js/test_expr.mjs     # or run the JS suites directly
 node tests/js/test_plot.mjs
@@ -336,12 +419,13 @@ reload.
 | Phase | Contents | Status |
 |---|---|---|
 | 1 | Index, serve, plot, zoom, draggable lines and redshift-locked line groups with live readouts | **done** |
-| 2 | Annotation form, keyboard shortcuts, append-only event log, `vi rebuild`, cursor and resume, prefetch | not started |
+| 2 | Annotation form, keyboard shortcuts, append-only event log, `vi rebuild`, cursor and resume, undo, prefetch | **done** |
 | 3 | Multiple users, argon2 and session cookies, per-user assignment, admin view, revert, export | not started |
 | 4 | Caddy, systemd, Litestream, VPS setup notes | not started |
 
-Phase 1 deliberately records nothing, which is why it has no form UI: there must
-be no screen that looks like it saved a judgement when it did not.
+Phase 2 has one implicit account, `local`. Real accounts, logins and the admin
+view arrive in Phase 3 without a schema change — the `users` and `assignments`
+tables and the `user_add` event exist from the first line written.
 
 See [VERIFY.md](VERIFY.md) for the manual acceptance pass,
 [CONTEXT.md](CONTEXT.md) for the project's vocabulary, and

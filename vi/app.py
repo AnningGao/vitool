@@ -18,8 +18,11 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 from vi.api.objects import router as objects_router
+from vi.api.results import router as results_router
 from vi.config import ProjectConfig, load_project
 from vi.plugin import ProjectRuntime
+from vi.prefetch import Prefetcher
+from vi.store import LOCAL_USER, RuntimeStore
 
 __all__ = ["StartupError", "create_app", "validate_project"]
 
@@ -89,6 +92,34 @@ def validate_project(runtime: ProjectRuntime) -> None:
     )
 
 
+def _report_campaign(store: RuntimeStore) -> None:
+    """Log campaign state at startup, including targets that cannot be reached.
+
+    An ``inspections`` target above the number of accounts can never complete.
+    That is legitimate mid-setup, but it should be visible in the log rather
+    than discovered later from a counter that never moves.
+    """
+    progress = store.progress()
+    log.info(
+        "project %r: %d objects, %d/%d inspections done, %d complete "
+        "(target %d per object, %d user(s))",
+        store.config.name,
+        progress["objects"],
+        progress["inspections_done"],
+        progress["objects"] * progress["reachable"],
+        progress["complete"],
+        progress["target"],
+        progress["users"],
+    )
+    if progress["target"] > progress["users"]:
+        log.warning(
+            "assignment.inspections is %d but the project has %d user(s); "
+            "no object can reach the target until more are added",
+            progress["target"],
+            progress["users"],
+        )
+
+
 def create_app(project_dir: str | Path) -> FastAPI:
     """Build the application for one project.
 
@@ -107,14 +138,22 @@ def create_app(project_dir: str | Path) -> FastAPI:
     runtime = ProjectRuntime(config)
     validate_project(runtime)
 
+    store = RuntimeStore(config, runtime.index)
+    _report_campaign(store)
+
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         yield
+        store.close()
         runtime.close()
 
     app = FastAPI(title=f"vitool — {config.name}", lifespan=lifespan)
     app.state.runtime = runtime
+    app.state.store = store
+    app.state.user_name = LOCAL_USER
+    app.state.prefetcher = Prefetcher(runtime, depth=5)
     app.include_router(objects_router)
+    app.include_router(results_router)
     app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 
     @app.get("/")

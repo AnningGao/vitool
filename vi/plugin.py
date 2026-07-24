@@ -25,7 +25,7 @@ import threading
 import traceback
 from collections import OrderedDict
 from collections.abc import Callable
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 from types import ModuleType
@@ -198,6 +198,10 @@ class ProjectRuntime:
             while len(self._cache) > self._cache_size:
                 self._cache.popitem(last=False)
         return rendered
+
+    def submit(self, object_id: str) -> Future[RenderedObject]:
+        """Queue a render without waiting for it. Used by the prefetcher."""
+        return self._executor.submit(self._render_cached, object_id)
 
     def render_blocking(self, object_id: str) -> RenderedObject:
         """Render one object, waiting for the worker thread. Used by the CLI and startup checks.

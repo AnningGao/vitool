@@ -20,15 +20,24 @@ from typing import Any
 from vi.exprcheck import ExprError, validate_fmt
 
 __all__ = [
+    "RESERVED_KEYS",
+    "AssignmentConfig",
     "ConfigError",
     "DataConfig",
     "FormField",
     "PlotConfig",
     "ProjectConfig",
+    "StoreConfig",
     "load_project",
 ]
 
 FIELD_TYPES = ("radio", "number", "text", "checkbox")
+
+# Keys the plot and the navigation already own. A form shortcut that collided
+# with one would silently do two things at once, so it is a load-time error.
+RESERVED_KEYS = frozenset(
+    {"r", "y", "c", "g", "u", "s", "[", "]", "Enter", "ArrowLeft", "ArrowRight"}
+)
 
 
 class ConfigError(ValueError):
@@ -87,6 +96,39 @@ class PlotConfig:
 
 
 @dataclass(frozen=True)
+class AssignmentConfig:
+    """Who inspects what, and in what order.
+
+    Attributes:
+        inspections: How many *distinct* inspectors must judge each object
+            before it counts as done. 1 is a straight pass over the campaign;
+            higher values buy inter-inspector agreement at proportional cost.
+            If the project has fewer inspectors than this, the campaign cannot
+            complete and the per-object counts say so.
+        order: ``index`` keeps the campaign order — for an ``id_list`` project
+            that is the list's order, e.g. anomaly rank, which is usually
+            deliberate. ``shuffle`` gives each user a stable pseudo-random
+            order instead, decorrelating fatigue from rank.
+    """
+
+    inspections: int = 1
+    order: str = "index"
+
+
+@dataclass(frozen=True)
+class StoreConfig:
+    """Where the annotation record lives.
+
+    Attributes:
+        db: ``vi.sqlite``, materialized from the log and rebuildable.
+        log: ``events.jsonl``, the actual record. Back this up.
+    """
+
+    db: Path
+    log: Path
+
+
+@dataclass(frozen=True)
 class FormField:
     """One annotation form field.
 
@@ -123,6 +165,8 @@ class ProjectConfig:
         root: The project directory.
         data: Data location and indexing rules.
         plot: y-axis scaling policy.
+        assignment: Who inspects what, and in what order.
+        store: Where the annotation record lives.
         form: Annotation form definition.
         index_path: Where ``vi index`` writes ``index.sqlite``.
     """
@@ -131,6 +175,8 @@ class ProjectConfig:
     root: Path
     data: DataConfig
     plot: PlotConfig
+    assignment: AssignmentConfig
+    store: StoreConfig
     form: tuple[FormField, ...]
     index_path: Path
 
@@ -234,9 +280,36 @@ def _parse_plot(table: dict[str, Any]) -> PlotConfig:
     )
 
 
+def _parse_assignment(table: dict[str, Any]) -> AssignmentConfig:
+    _require_keys(
+        table,
+        allowed={"inspections", "order"},
+        required=set(),
+        where="[assignment]",
+    )
+    inspections = table.get("inspections", 1)
+    if not isinstance(inspections, int) or isinstance(inspections, bool) or inspections < 1:
+        raise ConfigError(
+            f"[assignment] inspections must be a positive integer, got {inspections!r}"
+        )
+    order = str(table.get("order", "index"))
+    if order not in ("index", "shuffle"):
+        raise ConfigError(f'[assignment] order must be "index" or "shuffle", got {order!r}')
+    return AssignmentConfig(inspections=inspections, order=order)
+
+
+def _parse_store(table: dict[str, Any], root: Path) -> StoreConfig:
+    _require_keys(table, allowed={"db", "log"}, required=set(), where="[store]")
+    return StoreConfig(
+        db=_resolve(root, str(table.get("db", "var/vi.sqlite"))),
+        log=_resolve(root, str(table.get("log", "var/events.jsonl"))),
+    )
+
+
 def _parse_form(entries: list[dict[str, Any]]) -> tuple[FormField, ...]:
     fields: list[FormField] = []
     seen: set[str] = set()
+    claimed: dict[str, str] = {}
     for i, entry in enumerate(entries):
         where = f"[[form.fields]] #{i + 1}"
         _require_keys(
@@ -274,6 +347,18 @@ def _parse_form(entries: list[dict[str, Any]]) -> tuple[FormField, ...]:
             validate_fmt(fmt)
         except ExprError as exc:
             raise ConfigError(f"{where}: {exc}") from exc
+
+        for key in shortcut:
+            if key in RESERVED_KEYS:
+                raise ConfigError(
+                    f"{where}: shortcut {key!r} is reserved by the plot "
+                    f"({', '.join(sorted(RESERVED_KEYS))})"
+                )
+            if key in claimed:
+                raise ConfigError(
+                    f"{where}: shortcut {key!r} is already used by field {claimed[key]!r}"
+                )
+            claimed[key] = name
 
         fields.append(
             FormField(
@@ -318,12 +403,14 @@ def load_project(project_dir: str | Path) -> ProjectConfig:
 
     _require_keys(
         raw,
-        allowed={"name", "data", "index", "plot", "form"},
+        allowed={"name", "data", "index", "plot", "assignment", "store", "form"},
         required={"name", "data"},
         where=str(toml_path),
     )
     data = _parse_data(raw["data"], root)
     plot = _parse_plot(raw.get("plot", {}))
+    assignment = _parse_assignment(raw.get("assignment", {}))
+    store = _parse_store(raw.get("store", {}), root)
 
     index_table = raw.get("index", {})
     _require_keys(index_table, allowed={"path"}, required=set(), where="[index]")
@@ -338,6 +425,8 @@ def load_project(project_dir: str | Path) -> ProjectConfig:
         root=root,
         data=data,
         plot=plot,
+        assignment=assignment,
+        store=store,
         form=form,
         index_path=index_path,
     )

@@ -185,6 +185,62 @@
     color: var(--muted);
     font-size: 13px;
   }
+
+  /* Annotation form */
+  #annotate {
+    margin-top: 14px;
+    padding: 12px 14px;
+    border: 1px solid var(--line);
+    border-radius: 4px;
+    background: var(--panel);
+  }
+  .vi-field { display: flex; align-items: center; gap: 12px; margin-bottom: 9px; }
+  .vi-field-label { min-width: 9ch; font-weight: 600; }
+  .vi-options { display: flex; gap: 14px; flex-wrap: wrap; }
+  .vi-option { display: inline-flex; align-items: center; gap: 5px; cursor: pointer; }
+  .vi-option kbd {
+    font: 11px ui-monospace, Menlo, Consolas, monospace;
+    border: 1px solid var(--line);
+    border-bottom-width: 2px;
+    border-radius: 3px;
+    padding: 0 4px;
+    background: #fff;
+    color: var(--muted);
+  }
+  .vi-input {
+    font: inherit;
+    font-family: ui-monospace, Menlo, Consolas, monospace;
+    padding: 3px 8px;
+    border: 1px solid var(--line);
+    border-radius: 4px;
+    width: 16ch;
+  }
+  /* A bound field is filled from a marker, so it is styled as derived rather
+     than typed — until the inspector overrides it, when it becomes ordinary. */
+  .vi-input-bound { background: #eef4fb; border-color: #b9cfe8; }
+  .vi-input-bound[data-overridden="true"] { background: #fff; border-color: var(--line); }
+  .vi-field-source { color: var(--muted); font-size: 12px; }
+
+  .vi-actions { display: flex; align-items: center; gap: 10px; margin-top: 12px; }
+  button.primary { border-color: var(--accent); background: var(--accent); color: #fff; }
+  button.primary:hover:not(:disabled) { background: #17497f; color: #fff; }
+  .submit-note { color: var(--muted); font-size: 13px; }
+  .submit-note.warn { color: #a15c00; }
+
+  /* Shown when this object already carries a judgement by this user. */
+  .recorded {
+    display: none;
+    margin-bottom: 10px;
+    padding: 7px 11px;
+    border-left: 4px solid #2c7a4b;
+    background: #eef7f1;
+    border-radius: 3px;
+    font-size: 13px;
+  }
+  .recorded.shown { display: block; }
+  .recorded b { font-weight: 600; }
+  .insp { color: var(--muted); font-variant-numeric: tabular-nums; }
+  .insp.done { color: #2c7a4b; font-weight: 600; }
 </style>
 </head>
 <body>
@@ -192,7 +248,8 @@
   <span class="project" id="project-name">vitool</span>
   <button id="prev" title="Previous object (h / left bracket)">&larr; prev</button>
   <span class="position" id="position">—</span>
-  <button id="next" title="Next object (l / right bracket)">next &rarr;</button>
+  <button id="next" title="Next object (])">next &rarr;</button>
+  <span class="insp" id="insp"></span>
   <input type="text" id="goto" placeholder="object id" spellcheck="false">
   <span class="spacer"></span>
   <span class="clip-count" id="clip-count"></span>
@@ -213,13 +270,25 @@
   <div id="readout"></div>
   <div id="groups"></div>
 
+  <div id="annotate">
+    <div id="recorded" class="recorded"></div>
+    <div id="form"></div>
+    <div class="vi-actions">
+      <button id="submit" class="primary" title="Record and advance (Enter)">record &amp; next</button>
+      <button id="skip" title="Move on without recording (s)">skip</button>
+      <button id="undo" title="Undo your record for this object (u)">undo</button>
+      <span id="submit-note" class="submit-note"></span>
+    </div>
+  </div>
+
   <p class="hint">
     Drag a coloured line to move it. Drag anywhere else to zoom in wavelength;
     <kbd>r</kbd> or double-click resets. <kbd>c</kbd> toggles spike clipping,
     <kbd>y</kbd> locks the y range,
     <kbd>&larr;</kbd>/<kbd>&rarr;</kbd> nudge the selected line
     (<kbd>shift</kbd> for ten pixels), <kbd>g</kbd> selects the next line group,
-    <kbd>[</kbd>/<kbd>]</kbd> change object.
+    <kbd>[</kbd>/<kbd>]</kbd> change object, <kbd>Enter</kbd> records and advances,
+    <kbd>s</kbd> skips, <kbd>u</kbd> undoes this object's record.
     Dragging any line of a group moves the whole group, keeping one shared redshift.
   </p>
   <p class="phase-note" id="phase-note"></p>

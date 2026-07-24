@@ -1,46 +1,64 @@
-// Page state machine: fetch one object, hand it to the plot, wire the keyboard.
+// Page state machine: the cursor, one object at a time, and the form.
 //
-// Phase 1 navigation is stateless on purpose. The order comes from the index and
-// nothing is written anywhere; the resumable per-user cursor arrives in Phase 2,
-// at which point ?id= and the arrow buttons become views onto that cursor
-// instead of onto the raw index.
+// Navigation is server-backed from Phase 2 onward: /api/resume, /api/next and
+// /api/prev move a cursor that is persisted in the event log, so closing the
+// browser (or losing the server) and coming back lands on the same object.
+// Everything inside the plot — zoom, dragging, readouts — remains pure view
+// state and still issues no requests at all.
 
 import { SpectrumPlot, styleSwatch } from './plot.js';
 import { formatValue } from './expr.js';
+import { AnnotationForm } from './form.js';
 
 const el = (id) => document.getElementById(id);
 
 const state = {
   project: null,
-  id: null,
-  orderIndex: 0,
-  total: 0,
   plot: null,
+  form: null,
+  position: null,
+  object: null,
   busy: false,
 };
 
-async function getJSON(url) {
-  const response = await fetch(url, { headers: { accept: 'application/json' } });
+async function request(url, options) {
+  const response = await fetch(url, {
+    headers: { accept: 'application/json', 'content-type': 'application/json' },
+    ...options,
+  });
+  const body = response.status === 204 ? null : await response.json().catch(() => null);
   if (!response.ok) {
-    const detail = await response.text();
-    throw new Error(`${response.status} ${response.statusText}: ${detail}`);
+    const error = new Error(
+      typeof body?.detail === 'string' ? body.detail : `${response.status} ${response.statusText}`,
+    );
+    error.status = response.status;
+    error.detail = body?.detail;
+    throw error;
   }
-  return response.json();
+  return body;
 }
+
+// --------------------------------------------------------------------------
+// rendering one object
+// --------------------------------------------------------------------------
 
 function showError(payload) {
   el('plot').style.display = 'none';
   el('readout').style.display = 'none';
+  el('groups').style.display = 'none';
+  el('annotate').style.display = 'none';
   el('error').style.display = 'block';
   el('error-title').textContent = `${payload.type} in ${payload.stage}()`;
   el('error-message').textContent = payload.message;
-  el('error-traceback').textContent = payload.traceback;
+  el('error-traceback').textContent = payload.traceback || '';
 }
 
 function hideError() {
   el('error').style.display = 'none';
   el('plot').style.display = '';
   el('readout').style.display = '';
+  el('groups').style.display = '';
+  el('annotate').style.display = '';
 }
 
 function renderMeta(object) {
@@ -57,40 +75,72 @@ function renderMeta(object) {
   }
 }
 
+/** Reflect a position payload from /api/resume, /api/next, /api/prev or /api/result. */
+function applyPosition(position) {
+  state.position = position;
+  el('position').textContent = `${position.order_index + 1} / ${position.total}`;
+  el('prev').disabled = position.at_start;
+  el('next').disabled = position.at_end;
+
+  const { done, target } = position.inspections;
+  const badge = el('insp');
+  badge.textContent = `${done} / ${target} inspected`;
+  badge.classList.toggle('done', done >= target);
+
+  const recorded = el('recorded');
+  recorded.classList.toggle('shown', Boolean(position.recorded));
+  if (position.recorded) {
+    recorded.textContent = '';
+    const head = document.createElement('b');
+    head.textContent = 'You recorded this object ';
+    const when = document.createElement('span');
+    when.textContent = new Date(position.recorded.ts).toLocaleString();
+    recorded.append(head, when);
+    recorded.append(
+      document.createTextNode(' — the form shows that answer. Recording again revises it.'),
+    );
+  }
+  el('undo').disabled = !position.recorded;
+  el('submit').textContent = position.recorded ? 'revise & next' : 'record & next';
+  state.form?.setValues(position.recorded ? position.recorded.form : null);
+  updateSubmitNote();
+}
+
 async function loadObject(objectId) {
+  const object = await request(`/api/object/${encodeURIComponent(objectId)}`);
+  state.object = object;
+  renderMeta(object);
+
+  if (object.error) {
+    showError(object.error);
+    return;
+  }
+  hideError();
+
+  const digest = object.plot.payload_sha256;
+  const response = await fetch(`/api/object/${encodeURIComponent(objectId)}/data?v=${digest}`);
+  if (!response.ok) throw new Error(`payload fetch failed: ${response.status}`);
+  state.plot.render(object.plot, await response.arrayBuffer());
+  renderGroupPanel();
+  updateClipStatus();
+
+  const url = new URL(window.location);
+  url.searchParams.set('id', object.id);
+  window.history.replaceState({}, '', url);
+}
+
+/** Move to a position and draw whatever is there. */
+async function go(position) {
   if (state.busy) return;
   state.busy = true;
   try {
-    const object = await getJSON(`/api/object/${encodeURIComponent(objectId)}`);
-    state.id = object.id;
-    state.orderIndex = object.order_index;
-    state.total = object.total;
-    el('position').textContent = `${object.order_index + 1} / ${object.total}`;
-    el('goto').value = object.id;
-    el('prev').disabled = object.order_index === 0;
-    el('next').disabled = object.order_index >= object.total - 1;
-    renderMeta(object);
-
-    if (object.error) {
-      showError(object.error);
-      return;
+    applyPosition(position);
+    if (position.object_id) {
+      await loadObject(position.object_id);
+      // Bound fields follow the markers, but only where the inspector has not
+      // already recorded an answer — a recorded answer is what was recorded.
+      if (!position.recorded) state.form?.syncBound(state.plot);
     }
-    hideError();
-
-    // The digest ties these bytes to the offsets in the metadata just fetched.
-    const digest = object.plot.payload_sha256;
-    const response = await fetch(
-      `/api/object/${encodeURIComponent(objectId)}/data?v=${digest}`,
-    );
-    if (!response.ok) throw new Error(`payload fetch failed: ${response.status}`);
-    const buffer = await response.arrayBuffer();
-    state.plot.render(object.plot, buffer);
-    renderGroupPanel();
-    updateClipStatus();
-
-    const url = new URL(window.location);
-    url.searchParams.set('id', object.id);
-    window.history.replaceState({}, '', url);
   } catch (err) {
     showError({
       stage: 'fetch',
@@ -103,13 +153,71 @@ async function loadObject(objectId) {
   }
 }
 
-/**
- * The group panel: one chip per redshift-locked group.
- *
- * The checkbox shows or hides a group; clicking the chip makes it the one the
- * arrow keys nudge. The swatch repeats the group's colour and dash pattern so a
- * chip and its lines in the plot are obviously the same thing.
- */
+const step = async (delta) => go(await request(delta > 0 ? '/api/next' : '/api/prev'));
+
+// --------------------------------------------------------------------------
+// recording
+// --------------------------------------------------------------------------
+
+function updateSubmitNote() {
+  const note = el('submit-note');
+  const missing = state.form?.missing() ?? [];
+  note.textContent = missing.length ? `unanswered: ${missing.join(', ')}` : '';
+  note.classList.toggle('warn', missing.length > 0);
+}
+
+async function post(body) {
+  return request('/api/result', { method: 'POST', body: JSON.stringify(body) });
+}
+
+async function submit() {
+  if (state.busy || !state.position?.object_id) return;
+  const missing = state.form.missing();
+  if (missing.length) {
+    updateSubmitNote();
+    state.form.focusFirstMissing();
+    return;
+  }
+  const body = {
+    kind: 'submit',
+    object_id: state.position.object_id,
+    form: state.form.values(),
+  };
+  try {
+    await go(await post(body));
+  } catch (err) {
+    if (err.status !== 409) throw err;
+    // The server refuses a second answer unless it is deliberate; ask, then say so.
+    const previous = err.detail?.recorded;
+    const when = previous ? new Date(previous.ts).toLocaleString() : 'earlier';
+    const summary = previous
+      ? Object.entries(previous.form)
+        .map(([k, v]) => `${k}: ${v}`)
+        .join(', ')
+      : '';
+    if (!window.confirm(`You already recorded this object ${when}:\n\n  ${summary}\n\nReplace it?`)) {
+      return;
+    }
+    await go(await post({ ...body, revise: true }));
+  }
+}
+
+async function skip() {
+  if (state.busy || !state.position?.object_id) return;
+  await go(await post({ kind: 'skip', object_id: state.position.object_id }));
+}
+
+async function undo() {
+  if (state.busy || !state.position?.recorded) return;
+  if (!window.confirm('Undo your record for this object?')) return;
+  // The judgement is not deleted; a revert is appended and the log keeps both.
+  await go(await post({ kind: 'revert', object_id: state.position.object_id }));
+}
+
+// --------------------------------------------------------------------------
+// line groups
+// --------------------------------------------------------------------------
+
 function renderGroupPanel() {
   const host = el('groups');
   host.textContent = '';
@@ -159,7 +267,6 @@ function renderGroupPanel() {
   refreshGroupPanel();
 }
 
-/** Update the parts of the panel that change as groups are dragged or selected. */
 function refreshGroupPanel() {
   for (const group of state.plot.groups) {
     if (!group.chip) continue;
@@ -169,7 +276,6 @@ function refreshGroupPanel() {
   }
 }
 
-/** Move selection to the next draggable marker, so the keyboard can reach every group. */
 function cycleSelection() {
   const candidates = state.plot.markers().filter((m) => m.spec.draggable && m.visible !== false);
   if (!candidates.length) return;
@@ -182,23 +288,33 @@ function updateClipStatus() {
   const { clipped, total } = state.plot.clipInfo;
   el('clip').classList.toggle('active', state.plot.clipOutliers);
   el('clip-count').textContent =
-    state.plot.clipOutliers && clipped > 0
-      ? `${clipped} of ${total} samples off-scale`
-      : '';
+    state.plot.clipOutliers && clipped > 0 ? `${clipped} of ${total} samples off-scale` : '';
 }
 
-async function step(delta) {
-  const target = state.orderIndex + delta;
-  if (target < 0 || target >= state.total) return;
-  const page = await getJSON(`/api/objects?offset=${target}&limit=1`);
-  if (page.objects.length) await loadObject(page.objects[0].id);
-}
+// --------------------------------------------------------------------------
+// keyboard
+// --------------------------------------------------------------------------
 
 function onKeyDown(event) {
-  if (event.target instanceof HTMLInputElement) {
-    if (event.key === 'Enter') loadObject(event.target.value.trim());
+  const typing = event.target instanceof HTMLInputElement && event.target.type === 'text';
+  if (typing) {
+    if (event.key === 'Enter') {
+      event.target.blur();
+      if (event.target.id === 'goto') gotoId(event.target.value.trim());
+    }
+    if (event.key === 'Escape') event.target.blur();
     return;
   }
+  if (event.metaKey || event.ctrlKey || event.altKey) return;
+
+  // Form shortcuts are checked first; vi/config.py refuses any that collide
+  // with the keys below, so this order cannot hide a plot command.
+  if (state.form?.handleKey(event.key)) {
+    event.preventDefault();
+    updateSubmitNote();
+    return;
+  }
+
   switch (event.key) {
     case 'ArrowLeft':
       event.preventDefault();
@@ -207,6 +323,16 @@ function onKeyDown(event) {
     case 'ArrowRight':
       event.preventDefault();
       state.plot.nudgeSelected(event.shiftKey ? 10 : 1);
+      break;
+    case 'Enter':
+      event.preventDefault();
+      submit();
+      break;
+    case 's':
+      skip();
+      break;
+    case 'u':
+      undo();
       break;
     case 'r':
       state.plot.resetZoom();
@@ -234,22 +360,47 @@ function onKeyDown(event) {
   }
 }
 
+async function gotoId(objectId) {
+  if (!objectId) return;
+  const page = await request(`/api/objects?offset=0&limit=100000`);
+  const found = page.objects.find((o) => o.id === objectId);
+  if (!found) return;
+  await go(await request(`/api/goto/${found.order_index}`));
+}
+
+// --------------------------------------------------------------------------
+// boot
+// --------------------------------------------------------------------------
+
 async function boot() {
-  state.project = await getJSON('/api/project');
+  state.project = await request('/api/project');
   state.plot = new SpectrumPlot(el('plot'), el('readout'), state.project.plot_options);
   state.plot.onViewChange = updateClipStatus;
-  state.plot.onLineMove = refreshGroupPanel;
+  state.plot.onLineMove = () => {
+    refreshGroupPanel();
+    if (!state.position?.recorded) state.form?.syncBound(state.plot);
+    updateSubmitNote();
+  };
+
+  state.form = new AnnotationForm(el('form'), state.project.form, submit);
+  el('form').addEventListener('vi-change', updateSubmitNote);
 
   el('project-name').textContent = state.project.name;
   document.title = `vitool — ${state.project.name}`;
+  const p = state.project.progress;
   el('phase-note').textContent =
-    `Phase 1: ${state.project.count} objects indexed. Nothing is recorded yet — the `
-    + `annotation form (${state.project.form.length} field`
-    + `${state.project.form.length === 1 ? '' : 's'} defined in project.toml) and the `
-    + 'resumable cursor arrive in Phase 2.';
+    `${p.objects} objects, ${p.complete} complete at ${p.reachable} inspection`
+    + `${p.reachable === 1 ? '' : 's'} each`
+    + (p.target > p.users
+      ? ` — the target of ${p.target} needs ${p.target} inspectors and this project has `
+        + `${p.users}, so no object can reach it yet.`
+      : '.');
 
   el('prev').addEventListener('click', () => step(-1));
   el('next').addEventListener('click', () => step(1));
+  el('submit').addEventListener('click', submit);
+  el('skip').addEventListener('click', skip);
+  el('undo').addEventListener('click', undo);
   el('reset').addEventListener('click', () => {
     state.plot.resetZoom();
     updateClipStatus();
@@ -264,16 +415,16 @@ async function boot() {
   });
   el('error-skip').addEventListener('click', () => step(1));
   el('goto').addEventListener('keydown', (event) => {
-    if (event.key === 'Enter') loadObject(event.target.value.trim());
+    if (event.key === 'Enter') gotoId(event.target.value.trim());
   });
   window.addEventListener('keydown', onKeyDown);
 
+  // ?id= wins over the cursor: a shared link should show what it says.
   const requested = new URL(window.location).searchParams.get('id');
   if (requested) {
-    await loadObject(requested);
+    await gotoId(requested);
   } else {
-    const page = await getJSON('/api/objects?offset=0&limit=1');
-    if (page.objects.length) await loadObject(page.objects[0].id);
+    await go(await request('/api/resume'));
   }
 }
 
