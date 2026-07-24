@@ -1,0 +1,444 @@
+// uPlot setup, the draggable vertical-line plugin, and the readout box.
+//
+// Everything in this file is view state. Nothing here talks to the server: the
+// PlotSpec and its float32 arrays arrive once per object and every subsequent
+// gesture is arithmetic on data already in memory.
+//
+// Vertical lines are DOM elements rather than canvas drawings, so dragging one
+// moves a div and rewrites a few text nodes. No canvas redraw, no uPlot state
+// change, no layout thrash.
+
+import { compile, formatValue } from './expr.js';
+
+const GRAB_RADIUS_PX = 6;
+
+/** Wrap a hex colour in an alpha channel; pass anything else through unchanged. */
+function withAlpha(color, alpha) {
+  if (alpha >= 1) return color;
+  let hex = color.trim();
+  if (hex[0] !== '#') return color;
+  hex = hex.slice(1);
+  if (hex.length === 3) hex = hex.split('').map((c) => c + c).join('');
+  if (hex.length !== 6) return color;
+  const r = parseInt(hex.slice(0, 2), 16);
+  const g = parseInt(hex.slice(2, 4), 16);
+  const b = parseInt(hex.slice(4, 6), 16);
+  return `rgba(${r},${g},${b},${alpha})`;
+}
+
+/** Float32Array view over one serialized block. Zero copy, zero parsing. */
+function blockView(buffer, block) {
+  return new Float32Array(buffer, block.offset, block.length);
+}
+
+/** Copy a typed array into a plain array, turning NaN into null for uPlot's gap logic. */
+function toNullable(values) {
+  const out = new Array(values.length);
+  for (let i = 0; i < values.length; i += 1) {
+    const v = values[i];
+    out[i] = Number.isNaN(v) ? null : v;
+  }
+  return out;
+}
+
+/** Index of the last sample at or before `target`, or -1 if `target` precedes the array. */
+function lastAtOrBefore(xs, target) {
+  let lo = 0;
+  let hi = xs.length - 1;
+  if (target < xs[0]) return -1;
+  if (target >= xs[hi]) return hi;
+  while (lo < hi) {
+    const mid = (lo + hi + 1) >> 1;
+    if (xs[mid] <= target) lo = mid;
+    else hi = mid - 1;
+  }
+  return lo;
+}
+
+/** Linear interpolation of a trace at an arbitrary x. NaN outside the range or across a gap. */
+export function interpolateAt(xs, ys, target) {
+  const i = lastAtOrBefore(xs, target);
+  if (i < 0 || i >= xs.length) return NaN;
+  if (i === xs.length - 1) return xs[i] === target ? ys[i] : NaN;
+  const x0 = xs[i];
+  const x1 = xs[i + 1];
+  const y0 = ys[i];
+  const y1 = ys[i + 1];
+  if (Number.isNaN(y0) || Number.isNaN(y1)) return NaN;
+  if (x1 === x0) return y0;
+  return y0 + ((y1 - y0) * (target - x0)) / (x1 - x0);
+}
+
+/**
+ * Build uPlot's data array from the serialized traces.
+ *
+ * uPlot has a single x axis shared by every series. When all traces were drawn
+ * against the same array — the usual case, and the one the block deduplication
+ * makes visible — that array is used directly and every sample is exact. When
+ * they differ (say a best-fit model on a coarser grid) the traces are
+ * interpolated onto the union of their x values, which is the only way to show
+ * them on one chart.
+ */
+export function buildData(meta, buffer) {
+  const traces = meta.traces.map((t) => ({
+    meta: t,
+    xs: blockView(buffer, meta.blocks[t.x_block]),
+    ys: blockView(buffer, meta.blocks[t.y_block]),
+  }));
+
+  const shared = traces.every((t) => t.meta.x_block === traces[0].meta.x_block);
+  if (shared) {
+    const xs = traces[0].xs;
+    const series = traces.map((t) => (t.meta.has_gaps ? toNullable(t.ys) : t.ys));
+    return { xs, series, traces };
+  }
+
+  const merged = Array.from(new Set(traces.flatMap((t) => Array.from(t.xs)))).sort((a, b) => a - b);
+  const xs = Float64Array.from(merged);
+  const series = traces.map((t) => {
+    const out = new Array(xs.length);
+    for (let i = 0; i < xs.length; i += 1) {
+      const v = interpolateAt(t.xs, t.ys, xs[i]);
+      out[i] = Number.isNaN(v) ? null : v;
+    }
+    return out;
+  });
+  return { xs, series, traces };
+}
+
+export class SpectrumPlot {
+  /**
+   * @param {HTMLElement} plotEl      container the chart is drawn into
+   * @param {HTMLElement} readoutEl   container the readout box is built in
+   */
+  constructor(plotEl, readoutEl) {
+    this.plotEl = plotEl;
+    this.readoutEl = readoutEl;
+    this.uplot = null;
+    this.vlines = [];
+    this.selected = null;
+    this.dragging = null;
+    this.yLock = null;
+    this.initialX = null;
+    this.data = null;
+
+    this._onPointerMove = this._onPointerMove.bind(this);
+    this._onPointerUp = this._onPointerUp.bind(this);
+    this._onPointerDown = this._onPointerDown.bind(this);
+    this._onMouseDownCapture = this._onMouseDownCapture.bind(this);
+    this._onResize = this._onResize.bind(this);
+
+    this.plotEl.addEventListener('pointerdown', this._onPointerDown, true);
+    this.plotEl.addEventListener('mousedown', this._onMouseDownCapture, true);
+    window.addEventListener('resize', this._onResize);
+  }
+
+  /** Replace the chart with a new object's plot. */
+  render(meta, buffer) {
+    this.destroyChart();
+    this.data = buildData(meta, buffer);
+    this.meta = meta;
+    this.yLock = null;
+
+    const { xs, series, traces } = this.data;
+    const xmin = meta.xlim ? meta.xlim[0] : xs[0];
+    const xmax = meta.xlim ? meta.xlim[1] : xs[xs.length - 1];
+    this.initialX = [xmin, xmax];
+
+    const opts = {
+      title: meta.title || undefined,
+      width: this.plotEl.clientWidth || 900,
+      height: this.plotEl.clientHeight || 460,
+      legend: { live: false },
+      cursor: {
+        drag: { x: true, y: false, setScale: true },
+        y: false,
+      },
+      scales: {
+        x: { time: false },
+        y: meta.ylim
+          ? { range: () => [meta.ylim[0], meta.ylim[1]] }
+          : { range: (u, dataMin, dataMax) => this._yRange(u, dataMin, dataMax) },
+      },
+      axes: [
+        { label: meta.xlabel || undefined },
+        { label: meta.ylabel || undefined, size: 70 },
+      ],
+      series: [
+        {},
+        ...traces.map((t) => this._seriesOpts(t.meta)),
+      ],
+      hooks: {
+        setScale: [() => this.positionAll()],
+        setSize: [() => this.positionAll()],
+      },
+    };
+
+    this.uplot = new uPlot(opts, [xs, ...series], this.plotEl);
+    // xlim is applied after construction rather than as a range callback, so
+    // that drag-zoom is free to move the scale afterwards.
+    this.uplot.setScale('x', { min: xmin, max: xmax });
+
+    this.buildVLines(meta.vlines || []);
+    this.buildReadoutBox();
+    this.positionAll();
+    this.updateReadouts();
+  }
+
+  _seriesOpts(traceMeta) {
+    const stroke = withAlpha(traceMeta.color, traceMeta.alpha);
+    const opts = {
+      label: traceMeta.label,
+      stroke,
+      width: traceMeta.width,
+      spanGaps: false,
+      points: { show: false },
+    };
+    if (traceMeta.kind === 'step') {
+      opts.paths = uPlot.paths.stepped({ align: 1 });
+    } else if (traceMeta.kind === 'scatter') {
+      opts.paths = () => null;
+      opts.points = { show: true, size: 3, stroke, fill: stroke };
+    }
+    return opts;
+  }
+
+  _yRange(u, dataMin, dataMax) {
+    if (this.yLock) return this.yLock;
+    if (dataMin == null || dataMax == null) return [0, 1];
+    return uPlot.rangeNum(dataMin, dataMax, 0.1, true);
+  }
+
+  /** Freeze or release the y range. Returns the new lock state. */
+  toggleYLock() {
+    // An explicit ylim in the PlotSpec already pins the axis; there is nothing
+    // for a lock to do, and reporting one would be a lie about the state.
+    if (this.meta && this.meta.ylim) return false;
+    if (this.yLock) {
+      this.yLock = null;
+    } else if (this.uplot) {
+      const scale = this.uplot.scales.y;
+      this.yLock = [scale.min, scale.max];
+    }
+    if (this.uplot) this.uplot.redraw();
+    return this.yLock !== null;
+  }
+
+  /** Return to the initial wavelength range. */
+  resetZoom() {
+    if (!this.uplot || !this.initialX) return;
+    this.uplot.setScale('x', { min: this.initialX[0], max: this.initialX[1] });
+  }
+
+  // -- vertical lines ----------------------------------------------------
+
+  buildVLines(specs) {
+    const over = this.uplot.over;
+    this.vlines = specs.map((spec) => {
+      const el = document.createElement('div');
+      el.className = 'vi-vline' + (spec.draggable ? ' vi-vline-draggable' : '');
+      el.style.background = spec.color;
+      el.title = spec.label || spec.id;
+      over.appendChild(el);
+
+      const tag = document.createElement('div');
+      tag.className = 'vi-vline-tag';
+      tag.style.color = spec.color;
+      tag.textContent = spec.label || spec.id;
+      el.appendChild(tag);
+
+      const readouts = (spec.readout || []).map((r) => ({
+        ...r,
+        fn: r.expr ? compile(r.expr) : null,
+        traceIndex: r.trace ? this.data.traces.findIndex((t) => t.meta.label === r.trace) : -1,
+      }));
+      return { spec, el, x: spec.x, readouts };
+    });
+    const firstDraggable = this.vlines.find((v) => v.spec.draggable);
+    this.select(firstDraggable || null);
+  }
+
+  select(vline) {
+    this.selected = vline || null;
+    for (const v of this.vlines) {
+      v.el.classList.toggle('vi-vline-selected', v === this.selected);
+    }
+  }
+
+  positionAll() {
+    if (!this.uplot) return;
+    const u = this.uplot;
+    const { min, max } = u.scales.x;
+    for (const v of this.vlines) {
+      if (v.x < min || v.x > max) {
+        v.el.style.display = 'none';
+        continue;
+      }
+      v.el.style.display = '';
+      v.el.style.transform = `translateX(${Math.round(u.valToPos(v.x, 'x'))}px)`;
+    }
+  }
+
+  /** Move one line to a data-space position, clamped to the visible range. */
+  moveTo(vline, x) {
+    const { min, max } = this.uplot.scales.x;
+    vline.x = Math.min(max, Math.max(min, x));
+    vline.el.style.transform = `translateX(${Math.round(this.uplot.valToPos(vline.x, 'x'))}px)`;
+    this.updateReadouts(vline);
+    if (this.onLineMove) this.onLineMove(vline);
+  }
+
+  // -- readout box -------------------------------------------------------
+
+  buildReadoutBox() {
+    this.readoutEl.textContent = '';
+    for (const v of this.vlines) {
+      if (!v.readouts.length) continue;
+      const box = document.createElement('div');
+      box.className = 'vi-readout';
+
+      const head = document.createElement('span');
+      head.className = 'vi-readout-name';
+      head.style.color = v.spec.color;
+      head.textContent = v.spec.label || v.spec.id;
+      box.appendChild(head);
+
+      v.cells = v.readouts.map((r) => {
+        const cell = document.createElement('span');
+        cell.className = 'vi-readout-cell';
+        const label = document.createElement('span');
+        label.className = 'vi-readout-label';
+        label.textContent = r.label;
+        const value = document.createElement('span');
+        value.className = 'vi-readout-value';
+        cell.append(label, value);
+        box.appendChild(cell);
+        return value;
+      });
+      this.readoutEl.appendChild(box);
+    }
+  }
+
+  updateReadouts(only) {
+    for (const v of this.vlines) {
+      if (only && v !== only) continue;
+      if (!v.cells) continue;
+      for (let i = 0; i < v.readouts.length; i += 1) {
+        const r = v.readouts[i];
+        let y = NaN;
+        if (r.traceIndex >= 0) {
+          const t = this.data.traces[r.traceIndex];
+          y = interpolateAt(t.xs, t.ys, v.x);
+        }
+        const value = r.fn ? r.fn(v.x, y) : y;
+        v.cells[i].textContent = formatValue(value, r.fmt);
+      }
+    }
+  }
+
+  /** Current position of each vertical line, keyed by id. Phase 2 form binding reads this. */
+  linePositions() {
+    return Object.fromEntries(this.vlines.map((v) => [v.spec.id, v.x]));
+  }
+
+  /** The value a form field bound to `vline:<id>` would take: its first expr readout. */
+  boundValue(vlineId) {
+    const v = this.vlines.find((line) => line.spec.id === vlineId);
+    if (!v) return null;
+    const r = v.readouts.find((readout) => readout.fn);
+    if (!r) return null;
+    let y = NaN;
+    if (r.traceIndex >= 0) {
+      const t = this.data.traces[r.traceIndex];
+      y = interpolateAt(t.xs, t.ys, v.x);
+    }
+    return r.fn(v.x, y);
+  }
+
+  // -- pointer handling --------------------------------------------------
+
+  _hitTest(clientX) {
+    if (!this.uplot) return null;
+    const rect = this.uplot.over.getBoundingClientRect();
+    const px = clientX - rect.left;
+    let best = null;
+    let bestDist = GRAB_RADIUS_PX;
+    for (const v of this.vlines) {
+      if (!v.spec.draggable || v.el.style.display === 'none') continue;
+      const dist = Math.abs(this.uplot.valToPos(v.x, 'x') - px);
+      if (dist <= bestDist) {
+        best = v;
+        bestDist = dist;
+      }
+    }
+    return best;
+  }
+
+  _onPointerDown(event) {
+    if (event.button !== 0) return;
+    const hit = this._hitTest(event.clientX);
+    if (!hit) return;
+    // Claim the gesture before uPlot can read it as the start of a zoom drag.
+    event.stopPropagation();
+    event.preventDefault();
+    this.dragging = hit;
+    this.select(hit);
+    document.body.classList.add('vi-dragging');
+    window.addEventListener('pointermove', this._onPointerMove);
+    window.addEventListener('pointerup', this._onPointerUp);
+  }
+
+  // pointerdown's stopPropagation does not suppress the mousedown that follows,
+  // and mousedown is what uPlot listens to.
+  _onMouseDownCapture(event) {
+    if (this.dragging) {
+      event.stopPropagation();
+      event.preventDefault();
+    }
+  }
+
+  _onPointerMove(event) {
+    if (!this.dragging) return;
+    const rect = this.uplot.over.getBoundingClientRect();
+    this.moveTo(this.dragging, this.uplot.posToVal(event.clientX - rect.left, 'x'));
+  }
+
+  _onPointerUp() {
+    this.dragging = null;
+    document.body.classList.remove('vi-dragging');
+    window.removeEventListener('pointermove', this._onPointerMove);
+    window.removeEventListener('pointerup', this._onPointerUp);
+  }
+
+  /** Nudge the selected line by whole pixels; the keyboard path to a precise position. */
+  nudgeSelected(pixels) {
+    if (!this.selected || !this.uplot) return;
+    const px = this.uplot.valToPos(this.selected.x, 'x') + pixels;
+    this.moveTo(this.selected, this.uplot.posToVal(px, 'x'));
+  }
+
+  _onResize() {
+    if (!this.uplot) return;
+    this.uplot.setSize({
+      width: this.plotEl.clientWidth || 900,
+      height: this.plotEl.clientHeight || 460,
+    });
+  }
+
+  destroyChart() {
+    if (this.uplot) {
+      this.uplot.destroy();
+      this.uplot = null;
+    }
+    this.vlines = [];
+    this.selected = null;
+    this.readoutEl.textContent = '';
+  }
+
+  destroy() {
+    this.destroyChart();
+    this.plotEl.removeEventListener('pointerdown', this._onPointerDown, true);
+    this.plotEl.removeEventListener('mousedown', this._onMouseDownCapture, true);
+    window.removeEventListener('resize', this._onResize);
+  }
+}

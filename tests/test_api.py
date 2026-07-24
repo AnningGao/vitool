@@ -1,0 +1,111 @@
+"""The HTTP surface.
+
+Also, negatively: there is no endpoint that takes a wavelength, a zoom range or
+a line position, and :func:`test_no_endpoint_accepts_a_view_state_parameter`
+keeps it that way. Adding one would mean the architecture had been lost.
+"""
+
+from __future__ import annotations
+
+import hashlib
+
+import numpy as np
+import pytest
+from fastapi.testclient import TestClient
+
+from vi.app import create_app
+
+from .conftest import ProjectFactory
+
+
+@pytest.fixture
+def client(make_project: ProjectFactory) -> TestClient:
+    config = make_project()
+    with TestClient(create_app(config.root)) as test_client:
+        yield test_client
+
+
+def test_project_endpoint_reports_the_form_without_rendering_it(client: TestClient) -> None:
+    body = client.get("/api/project").json()
+    assert body["name"] == "t"
+    assert body["count"] == 6
+    assert body["phase"] == 1
+    assert [f["name"] for f in body["form"]] == ["quality", "z_vi"]
+    assert body["form"][1]["source"] == "vline:lya"
+
+
+def test_objects_endpoint_is_a_stable_window_on_the_index(client: TestClient) -> None:
+    page = client.get("/api/objects?offset=0&limit=3").json()
+    assert page["total"] == 6
+    assert [o["order_index"] for o in page["objects"]] == [0, 1, 2]
+    again = client.get("/api/objects?offset=0&limit=3").json()
+    assert page == again
+
+    rest = client.get("/api/objects?offset=3&limit=100").json()
+    seen = [o["id"] for o in page["objects"]] + [o["id"] for o in rest["objects"]]
+    assert len(set(seen)) == 6
+
+
+def test_object_metadata_and_payload_agree(client: TestClient) -> None:
+    first = client.get("/api/objects?offset=0&limit=1").json()["objects"][0]["id"]
+    body = client.get(f"/api/object/{first}").json()
+    assert body["error"] is None
+    plot = body["plot"]
+
+    response = client.get(f"/api/object/{first}/data?v={plot['payload_sha256']}")
+    assert response.status_code == 200
+    assert response.headers["content-type"] == "application/octet-stream"
+    payload = response.content
+
+    assert len(payload) == plot["payload_bytes"]
+    assert hashlib.sha256(payload).hexdigest() == plot["payload_sha256"]
+    # Every declared block must lie inside the payload, or Float32Array would
+    # read past the end in the browser.
+    for block in plot["blocks"]:
+        assert block["offset"] + block["length"] * 4 <= len(payload)
+
+    flux = plot["traces"][0]
+    x_block = plot["blocks"][flux["x_block"]]
+    wave = np.frombuffer(payload, "<f4", count=x_block["length"], offset=x_block["offset"])
+    assert np.all(np.diff(wave) > 0)
+
+
+def test_stale_payload_digest_is_a_conflict_not_wrong_data(client: TestClient) -> None:
+    first = client.get("/api/objects?offset=0&limit=1").json()["objects"][0]["id"]
+    response = client.get(f"/api/object/{first}/data?v=deadbeef")
+    assert response.status_code == 409
+
+
+def test_payload_may_be_fetched_without_a_digest(client: TestClient) -> None:
+    first = client.get("/api/objects?offset=0&limit=1").json()["objects"][0]["id"]
+    assert client.get(f"/api/object/{first}/data").status_code == 200
+
+
+def test_unknown_object_is_404(client: TestClient) -> None:
+    assert client.get("/api/object/nope").status_code == 404
+    assert client.get("/api/object/nope/data").status_code == 404
+
+
+def test_index_page_and_static_assets_are_served(client: TestClient) -> None:
+    assert "<div id=\"plot\">" in client.get("/").text
+    for asset in ("app.js", "plot.js", "expr.js", "vendor/uPlot.iife.min.js"):
+        assert client.get(f"/static/{asset}").status_code == 200
+
+
+def test_repeated_requests_are_served_from_cache_unchanged(client: TestClient) -> None:
+    first = client.get("/api/objects?offset=0&limit=1").json()["objects"][0]["id"]
+    a = client.get(f"/api/object/{first}").json()
+    b = client.get(f"/api/object/{first}").json()
+    assert a == b
+
+
+def test_no_endpoint_accepts_a_view_state_parameter(client: TestClient) -> None:
+    forbidden = {"xmin", "xmax", "ymin", "ymax", "zoom", "wavelength", "position", "vline", "x"}
+    paths = client.app.openapi()["paths"]
+    assert "/api/object/{object_id}" in paths, "route list looks wrong"
+
+    for path, operations in paths.items():
+        assert not (set(path.strip("/").split("/")) & forbidden), f"{path} is a view-state path"
+        for method, operation in operations.items():
+            names = {p["name"] for p in operation.get("parameters", [])}
+            assert not (names & forbidden), f"{method.upper()} {path} takes view state: {names}"

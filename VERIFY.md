@@ -1,0 +1,96 @@
+# Phase 1 acceptance
+
+The automated suite covers the server, the serialization, both expression
+parsers, and the readout interpolation:
+
+```bash
+conda activate vitool
+pytest -q          # 148 tests, JavaScript suites included via node
+ruff check . && mypy
+```
+
+The headline requirement — *dragging the line updates every readout continuously
+with no network request* — is about what a browser does, so it is checked by
+hand. It takes two minutes.
+
+## Setup
+
+```bash
+vi demo-data --out projects/example/var/demo.fits --n 50
+vi index --project projects/example
+vi serve --project projects/example --port 8000
+```
+
+On a remote machine keep `--host 127.0.0.1` and forward the port (VS Code does
+this automatically; otherwise `ssh -L 8000:127.0.0.1:8000 you@host`). Open
+<http://127.0.0.1:8000>.
+
+## Checks
+
+1. **The plot appears.** Two traces: a black flux spectrum with emission lines,
+   and a faint red uncertainty trace. The red trace has visible breaks where the
+   inverse variance is zero — those gaps are the point, not a rendering fault.
+
+2. **Dragging makes no requests.** Open DevTools → Network, filter to XHR/Fetch,
+   clear it. Drag the red Ly-α line from one end of the spectrum to the other.
+   - [ ] The request count stays at **zero**.
+   - [ ] `lambda_obs`, `z` and `flux` all update continuously during the drag,
+         not only when the mouse is released.
+   - [ ] `z` agrees with `lambda_obs / 1215.67 - 1` at any position.
+   - [ ] Dragging the line into a gap in the red trace shows `nan` for a
+         readout bound to that trace, rather than a stale or interpolated value.
+
+3. **Zoom.** Drag anywhere away from the line.
+   - [ ] The x axis zooms to the selected wavelength range; the y axis refits so
+         faint structure becomes visible.
+   - [ ] Still zero requests.
+   - [ ] `r` or double-click restores the original view.
+   - [ ] `y` locks the y range: zoom again and the vertical scale holds. `y`
+         again releases it.
+   - [ ] The line stays at the same *wavelength* across zooms (it moves on
+         screen, not in data coordinates), and hides when scrolled out of view.
+
+4. **Precision.** With the line selected, `←` and `→` nudge it one pixel,
+   `shift` with them ten. The readouts follow.
+
+5. **Navigation.** `[` and `]`, or the header buttons, step through the index.
+   - [ ] Each object costs exactly **two** requests: one JSON, one
+         `application/octet-stream`.
+   - [ ] The position counter and the object id in the URL both track.
+   - [ ] Reloading the page on a `?id=` URL returns to the same object.
+
+6. **A broken plotter is survivable.** Introduce a deliberate error in the
+   *second* object only — for example add to `projects/example/plotter.py`:
+
+   ```python
+   if str(data["targetid"]).endswith("1"):
+       raise RuntimeError("deliberate")
+   ```
+
+   Restart the server, then step to that object.
+   - [ ] The traceback is rendered in the page in place of the plot, with a
+         "skip to next object" button.
+   - [ ] The server is still running; the next object renders normally.
+   - [ ] The full traceback is also in the server log.
+
+   Now break the *first* object instead and restart.
+   - [ ] `vi serve` refuses to start and prints the traceback. A broken project
+         should fail at startup, not on somebody's hundredth spectrum.
+
+7. **Real data** (this cluster only). `projects/desi/` points at the DESI Iron
+   file with a 200-target list.
+
+   ```bash
+   vi index --project projects/desi
+   vi serve --project projects/desi --port 8000
+   ```
+
+   - [ ] 7781-pixel spectra, two draggable lines (Ly-α and C IV), each with its
+         own redshift readout.
+   - [ ] Dragging is still visibly instantaneous at that array size.
+   - [ ] Per object: ~91 KiB and a few milliseconds server-side.
+
+## Not in Phase 1
+
+No annotation form, no saving, no users, no cursor. The page says so. If
+anything on screen looks like it recorded a judgement, that is a bug.

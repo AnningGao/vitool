@@ -1,0 +1,271 @@
+"""Parsing and validation of a project's ``project.toml``.
+
+A *project* is a directory holding ``project.toml``, ``loader.py`` and
+``plotter.py``.  ``project.toml`` says where the data is, how rows of it become
+objects, and (from Phase 2 onward) what the annotation form looks like.
+
+Validation is strict: an unknown key is an error rather than something silently
+ignored, because a typo in ``meta_colums`` should not cost an inspector a day's
+work before anyone notices.
+"""
+
+from __future__ import annotations
+
+import glob
+import tomllib
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from vi.exprcheck import ExprError, validate_fmt
+
+__all__ = ["ConfigError", "DataConfig", "FormField", "ProjectConfig", "load_project"]
+
+FIELD_TYPES = ("radio", "number", "text", "checkbox")
+
+
+class ConfigError(ValueError):
+    """Raised when a ``project.toml`` is missing, malformed, or inconsistent."""
+
+
+@dataclass(frozen=True)
+class DataConfig:
+    """Where the objects come from.
+
+    Attributes:
+        paths: FITS files matched by the configured ``glob``, sorted.
+        table_hdu: The HDU whose *rows* define objects. A loader is free to read
+            other HDUs at the same row number — in the DESI layout the catalog
+            table is HDU 1 while flux and ivar are the row-aligned image HDUs 3
+            and 4.
+        id_column: Column of ``table_hdu`` holding the object identifier.
+        id_list: Optional file of identifiers, one per line, restricting which
+            rows are indexed.
+        meta_columns: Columns copied into the index so they can be shown in the
+            browser without opening the FITS file.
+    """
+
+    paths: tuple[Path, ...]
+    table_hdu: int
+    id_column: str
+    id_list: Path | None
+    meta_columns: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class FormField:
+    """One annotation form field.
+
+    Parsed and validated in Phase 1, rendered in Phase 2.
+
+    Attributes:
+        name: Key under which the value is recorded.
+        type: One of ``radio``, ``number``, ``text``, ``checkbox``.
+        label: Text shown to the inspector; defaults to ``name``.
+        options: Choices, required for ``radio``.
+        shortcut: Keyboard keys, one per option for ``radio``, otherwise one key
+            that focuses the field.
+        source: ``"vline:<id>"`` to bind the field to a vertical line's live
+            position, so dragging the line to a feature fills the field in.
+        fmt: Format spec used when a bound value is written into the field.
+    """
+
+    name: str
+    type: str
+    label: str = ""
+    options: tuple[str, ...] = ()
+    shortcut: tuple[str, ...] = ()
+    source: str | None = None
+    fmt: str = ".4g"
+
+
+@dataclass(frozen=True)
+class ProjectConfig:
+    """A fully validated project.
+
+    Attributes:
+        name: Project name.
+        root: The project directory.
+        data: Data location and indexing rules.
+        form: Annotation form definition.
+        index_path: Where ``vi index`` writes ``index.sqlite``.
+    """
+
+    name: str
+    root: Path
+    data: DataConfig
+    form: tuple[FormField, ...]
+    index_path: Path
+
+    @property
+    def loader_path(self) -> Path:
+        return self.root / "loader.py"
+
+    @property
+    def plotter_path(self) -> Path:
+        return self.root / "plotter.py"
+
+
+def _require_keys(table: dict[str, Any], allowed: set[str], required: set[str], where: str) -> None:
+    unknown = set(table) - allowed
+    if unknown:
+        raise ConfigError(
+            f"{where}: unknown key(s) {', '.join(sorted(unknown))}; "
+            f"allowed: {', '.join(sorted(allowed))}"
+        )
+    missing = required - set(table)
+    if missing:
+        raise ConfigError(f"{where}: missing required key(s) {', '.join(sorted(missing))}")
+
+
+def _resolve(root: Path, value: str) -> Path:
+    path = Path(value).expanduser()
+    return path if path.is_absolute() else (root / path)
+
+
+def _parse_data(table: dict[str, Any], root: Path) -> DataConfig:
+    _require_keys(
+        table,
+        allowed={"glob", "table_hdu", "id_column", "id_list", "meta_columns"},
+        required={"glob", "id_column"},
+        where="[data]",
+    )
+    pattern = table["glob"]
+    if not isinstance(pattern, str):
+        raise ConfigError("[data] glob must be a string")
+
+    if any(ch in pattern for ch in "*?["):
+        matches = glob.glob(str(_resolve(root, pattern)), recursive=True)
+        paths = sorted(Path(m) for m in matches if Path(m).is_file())
+    else:
+        paths = [_resolve(root, pattern)]
+        if not paths[0].is_file():
+            raise ConfigError(f"[data] glob {pattern!r} points at {paths[0]}, which does not exist")
+    if not paths:
+        raise ConfigError(f"[data] glob {pattern!r} matched no files (relative to {root})")
+
+    meta_columns = tuple(table.get("meta_columns", ()))
+    if not all(isinstance(c, str) for c in meta_columns):
+        raise ConfigError("[data] meta_columns must be a list of column names")
+
+    id_list = table.get("id_list")
+    id_list_path = _resolve(root, id_list) if isinstance(id_list, str) else None
+    if id_list_path is not None and not id_list_path.is_file():
+        raise ConfigError(f"[data] id_list {id_list_path} does not exist")
+
+    table_hdu = table.get("table_hdu", 1)
+    if not isinstance(table_hdu, int) or isinstance(table_hdu, bool) or table_hdu < 0:
+        raise ConfigError("[data] table_hdu must be a non-negative integer")
+
+    return DataConfig(
+        paths=tuple(paths),
+        table_hdu=table_hdu,
+        id_column=str(table["id_column"]),
+        id_list=id_list_path,
+        meta_columns=meta_columns,
+    )
+
+
+def _parse_form(entries: list[dict[str, Any]]) -> tuple[FormField, ...]:
+    fields: list[FormField] = []
+    seen: set[str] = set()
+    for i, entry in enumerate(entries):
+        where = f"[[form.fields]] #{i + 1}"
+        _require_keys(
+            entry,
+            allowed={"name", "type", "label", "options", "shortcut", "source", "fmt"},
+            required={"name", "type"},
+            where=where,
+        )
+        name = str(entry["name"])
+        if name in seen:
+            raise ConfigError(f"{where}: duplicate field name {name!r}")
+        seen.add(name)
+
+        ftype = str(entry["type"])
+        if ftype not in FIELD_TYPES:
+            raise ConfigError(
+                f"{where}: unknown type {ftype!r}; allowed: {', '.join(FIELD_TYPES)}"
+            )
+        options = tuple(str(o) for o in entry.get("options", ()))
+        shortcut = tuple(str(s) for s in entry.get("shortcut", ()))
+        if ftype == "radio":
+            if not options:
+                raise ConfigError(f"{where}: a radio field needs options")
+            if shortcut and len(shortcut) != len(options):
+                raise ConfigError(
+                    f"{where}: {len(shortcut)} shortcuts for {len(options)} options"
+                )
+        source = entry.get("source")
+        if source is not None and not str(source).startswith("vline:"):
+            raise ConfigError(f"{where}: source must look like \"vline:<id>\", got {source!r}")
+        fmt = str(entry.get("fmt", ".4g"))
+        try:
+            validate_fmt(fmt)
+        except ExprError as exc:
+            raise ConfigError(f"{where}: {exc}") from exc
+
+        fields.append(
+            FormField(
+                name=name,
+                type=ftype,
+                label=str(entry.get("label", name)),
+                options=options,
+                shortcut=shortcut,
+                source=str(source) if source is not None else None,
+                fmt=fmt,
+            )
+        )
+    return tuple(fields)
+
+
+def load_project(project_dir: str | Path) -> ProjectConfig:
+    """Read and validate ``<project_dir>/project.toml``.
+
+    Args:
+        project_dir: The project directory.
+
+    Returns:
+        A validated :class:`ProjectConfig`.
+
+    Raises:
+        ConfigError: If the file is missing or any key is missing, unknown, or
+            inconsistent.
+    """
+    root = Path(project_dir).expanduser().resolve()
+    toml_path = root / "project.toml"
+    if not toml_path.is_file():
+        raise ConfigError(f"{toml_path} does not exist")
+    for required in ("loader.py", "plotter.py"):
+        if not (root / required).is_file():
+            raise ConfigError(f"{root / required} does not exist")
+
+    try:
+        with toml_path.open("rb") as handle:
+            raw = tomllib.load(handle)
+    except tomllib.TOMLDecodeError as exc:
+        raise ConfigError(f"{toml_path}: {exc}") from exc
+
+    _require_keys(
+        raw,
+        allowed={"name", "data", "index", "form"},
+        required={"name", "data"},
+        where=str(toml_path),
+    )
+    data = _parse_data(raw["data"], root)
+
+    index_table = raw.get("index", {})
+    _require_keys(index_table, allowed={"path"}, required=set(), where="[index]")
+    index_path = _resolve(root, index_table.get("path", "var/index.sqlite"))
+
+    form_table = raw.get("form", {})
+    _require_keys(form_table, allowed={"fields"}, required=set(), where="[form]")
+    form = _parse_form(list(form_table.get("fields", [])))
+
+    return ProjectConfig(
+        name=str(raw["name"]),
+        root=root,
+        data=data,
+        form=form,
+        index_path=index_path,
+    )

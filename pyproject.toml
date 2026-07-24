@@ -1,0 +1,56 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "vitool"
+version = "0.1.0"
+description = "Collaborative visual inspection of 1D astronomical spectra"
+readme = "README.md"
+requires-python = ">=3.11"
+license = { file = "LICENSE" }
+
+dependencies = [
+    "fastapi>=0.110",
+    "uvicorn[standard]>=0.27",
+    "numpy>=1.24",
+    "fitsio>=1.2",
+    "astropy>=5.3",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0",
+    "httpx>=0.27",
+    "mypy>=1.8",
+    "ruff>=0.4",
+]
+
+[project.scripts]
+vi = "vi.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["vi*"]
+
+[tool.setuptools.package-data]
+vi = ["static/*.html", "static/*.js", "static/vendor/*"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM", "RUF"]
+
+[tool.mypy]
+python_version = "3.11"
+files = ["vi"]
+strict = true
+warn_unreachable = true
+
+[[tool.mypy.overrides]]
+module = ["fitsio", "fitsio.*", "astropy.*"]
+ignore_missing_imports = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

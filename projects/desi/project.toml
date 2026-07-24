@@ -1,0 +1,36 @@
+name = "desi-iron"
+
+# The real DESI Iron quasar file: ~1.44M rows in the CATALOG table (HDU 1), a
+# shared WAVELENGTH grid (HDU 2), and row-aligned FLUX / IVAR / MASK images.
+#
+# `id_list` is what makes this practical: a visual-inspection campaign covers a
+# few hundred targets, not 1.44 million. The order of that file is the order
+# they are inspected in, so a list sorted by anomaly rank is worked through in
+# rank order.
+[data]
+glob         = "/fs/ess/PCON0003/anning/qsogpt/spectra_Iron_QSO_main_dark_all.fits"
+table_hdu    = 1
+id_column    = "TARGETID"
+id_list      = "targets.txt"
+meta_columns = ["Z", "SNR", "ZWARN", "TARGET_RA", "TARGET_DEC"]
+
+[index]
+path = "var/index.sqlite"
+
+[[form.fields]]
+name     = "quality"
+type     = "radio"
+options  = ["good", "uncertain", "bad"]
+shortcut = ["1", "2", "3"]
+
+[[form.fields]]
+name     = "line_id"
+type     = "radio"
+options  = ["lya", "civ", "none"]
+shortcut = ["q", "w", "e"]
+
+[[form.fields]]
+name   = "z_vi"
+type   = "number"
+source = "vline:lya"
+fmt    = ".4f"

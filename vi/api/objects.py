@@ -1,0 +1,131 @@
+"""Object endpoints.
+
+Note what is *not* here: nothing accepts a wavelength, a zoom range, or a line
+position.  Zoom and vertical-line dragging are pure view-state operations that
+the browser performs on data it already holds.  An endpoint that recomputed a
+plot in response to a UI gesture would mean the architecture had been
+misunderstood — see ``docs/adr/0001-client-owned-view-state.md``.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+from fastapi import APIRouter, HTTPException, Query, Request, Response
+
+from vi.plugin import ProjectRuntime
+
+router = APIRouter(prefix="/api")
+
+
+def _runtime(request: Request) -> ProjectRuntime:
+    runtime: ProjectRuntime = request.app.state.runtime
+    return runtime
+
+
+def _form_definition(request: Request) -> list[dict[str, Any]]:
+    runtime = _runtime(request)
+    return [
+        {
+            "name": field.name,
+            "type": field.type,
+            "label": field.label,
+            "options": list(field.options),
+            "shortcut": list(field.shortcut),
+            "source": field.source,
+            "fmt": field.fmt,
+        }
+        for field in runtime.config.form
+    ]
+
+
+@router.get("/project")
+def get_project(request: Request) -> dict[str, Any]:
+    """Project name, object count, and the (not yet rendered) form definition."""
+    runtime = _runtime(request)
+    return {
+        "name": runtime.config.name,
+        "count": runtime.index.count(),
+        "index": runtime.index.meta(),
+        "form": _form_definition(request),
+        "phase": 1,
+    }
+
+
+@router.get("/objects")
+def list_objects(
+    request: Request,
+    offset: int = Query(0, ge=0),
+    limit: int = Query(200, ge=1, le=2000),
+) -> dict[str, Any]:
+    """A window of the inspection order, for the object picker.
+
+    Phase 1 navigation is deliberately stateless: order comes from the index and
+    nothing is written. The cursor and per-user assignment arrive in Phase 2.
+    """
+    runtime = _runtime(request)
+    total = runtime.index.count()
+    rows = []
+    for order_index in range(offset, min(offset + limit, total)):
+        row = runtime.index.at(order_index)
+        rows.append({"id": row.id, "order_index": row.order_index, "meta": row.meta})
+    return {"total": total, "offset": offset, "objects": rows}
+
+
+@router.get("/object/{object_id}")
+async def get_object(object_id: str, request: Request) -> dict[str, Any]:
+    """Plot metadata plus the form definition for one object.
+
+    A plugin failure is reported as HTTP 200 with an ``error`` member, not as a
+    5xx: the browser renders the traceback in place of the plot and the session
+    carries on.  A genuinely unknown object is a 404.
+    """
+    runtime = _runtime(request)
+    try:
+        row = runtime.index.lookup(object_id)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    rendered = await runtime.render(object_id)
+    body: dict[str, Any] = {
+        "id": row.id,
+        "order_index": row.order_index,
+        "total": runtime.index.count(),
+        "meta": row.meta,
+        "form": _form_definition(request),
+        "error": rendered.error,
+        "plot": rendered.meta if rendered.ok else None,
+    }
+    return body
+
+
+@router.get("/object/{object_id}/data")
+async def get_object_data(object_id: str, request: Request, v: str = Query("")) -> Response:
+    """The raw little-endian float32 trace arrays for one object.
+
+    Args:
+        v: The ``payload_sha256`` from the metadata response. A mismatch means
+            the payload was re-rendered between the two requests and no longer
+            matches the offsets the client holds; that is a 409 rather than a
+            silently wrong plot.
+    """
+    runtime = _runtime(request)
+    try:
+        runtime.index.lookup(object_id)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    rendered = await runtime.render(object_id)
+    if not rendered.ok:
+        raise HTTPException(status_code=422, detail="object failed to render")
+    digest = str(rendered.meta.get("payload_sha256", ""))
+    if v and v != digest:
+        raise HTTPException(
+            status_code=409,
+            detail="payload changed since the metadata was fetched; reload the object",
+        )
+    return Response(
+        content=rendered.payload,
+        media_type="application/octet-stream",
+        headers={"Cache-Control": "no-store", "ETag": f'"{digest}"'},
+    )

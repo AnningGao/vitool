@@ -1,0 +1,189 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>vitool</title>
+<link rel="stylesheet" href="/static/vendor/uPlot.min.css">
+<style>
+  :root {
+    --fg: #1b1b1b;
+    --muted: #6b6b6b;
+    --line: #d8d8d8;
+    --bg: #ffffff;
+    --panel: #f6f6f4;
+    --accent: #1f5fa9;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font: 14px/1.45 -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    color: var(--fg);
+    background: var(--bg);
+  }
+  header {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 10px 16px;
+    border-bottom: 1px solid var(--line);
+    background: var(--panel);
+    position: sticky;
+    top: 0;
+    z-index: 5;
+  }
+  header .project { font-weight: 600; }
+  header .spacer { flex: 1; }
+  button {
+    font: inherit;
+    padding: 4px 12px;
+    border: 1px solid var(--line);
+    border-radius: 4px;
+    background: #fff;
+    cursor: pointer;
+  }
+  button:hover:not(:disabled) { border-color: var(--accent); color: var(--accent); }
+  button:disabled { opacity: 0.45; cursor: default; }
+  button.active { border-color: var(--accent); background: #e8f0fa; color: var(--accent); }
+  input[type=text] {
+    font: inherit;
+    padding: 4px 8px;
+    border: 1px solid var(--line);
+    border-radius: 4px;
+    width: 22ch;
+  }
+  .position { color: var(--muted); font-variant-numeric: tabular-nums; }
+
+  main { padding: 12px 16px 24px; }
+  #meta {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px 20px;
+    color: var(--muted);
+    margin-bottom: 8px;
+    font-variant-numeric: tabular-nums;
+  }
+  #meta b { color: var(--fg); font-weight: 600; }
+
+  #plot { width: 100%; height: 62vh; min-height: 380px; position: relative; }
+  #readout { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 10px; }
+  .vi-readout {
+    display: flex;
+    align-items: baseline;
+    gap: 14px;
+    padding: 7px 12px;
+    border: 1px solid var(--line);
+    border-radius: 4px;
+    background: var(--panel);
+  }
+  .vi-readout-name { font-weight: 600; }
+  .vi-readout-cell { display: inline-flex; gap: 6px; align-items: baseline; }
+  .vi-readout-label { color: var(--muted); }
+  .vi-readout-value {
+    font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+    font-variant-numeric: tabular-nums;
+    min-width: 9ch;
+    display: inline-block;
+  }
+
+  /* Vertical lines live in uPlot's over-layer as plain divs; dragging one is a
+     transform on this element and nothing else. */
+  .vi-vline {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    width: 1px;
+    pointer-events: none;
+    will-change: transform;
+  }
+  .vi-vline-draggable { cursor: ew-resize; pointer-events: none; }
+  .vi-vline-selected { width: 2px; }
+  .vi-vline-tag {
+    position: absolute;
+    top: 2px;
+    left: 4px;
+    font-size: 11px;
+    white-space: nowrap;
+    background: rgba(255, 255, 255, 0.8);
+    padding: 0 3px;
+  }
+  body.vi-dragging { cursor: ew-resize; user-select: none; }
+  body.vi-dragging .u-over { cursor: ew-resize; }
+
+  #error {
+    display: none;
+    border: 1px solid #d99;
+    border-left: 4px solid #c33;
+    background: #fdf3f3;
+    padding: 12px 14px;
+    border-radius: 4px;
+  }
+  #error h2 { margin: 0 0 6px; font-size: 15px; color: #a11; }
+  #error pre {
+    margin: 8px 0 0;
+    overflow: auto;
+    max-height: 45vh;
+    font-size: 12px;
+    background: #fff;
+    padding: 10px;
+    border: 1px solid #eed;
+  }
+  .hint {
+    margin-top: 14px;
+    color: var(--muted);
+    font-size: 13px;
+  }
+  .hint kbd {
+    font-family: inherit;
+    border: 1px solid var(--line);
+    border-bottom-width: 2px;
+    border-radius: 3px;
+    padding: 0 5px;
+    background: #fff;
+  }
+  .phase-note {
+    margin-top: 10px;
+    padding: 8px 12px;
+    border: 1px dashed var(--line);
+    border-radius: 4px;
+    color: var(--muted);
+    font-size: 13px;
+  }
+</style>
+</head>
+<body>
+<header>
+  <span class="project" id="project-name">vitool</span>
+  <button id="prev" title="Previous object (h / left bracket)">&larr; prev</button>
+  <span class="position" id="position">—</span>
+  <button id="next" title="Next object (l / right bracket)">next &rarr;</button>
+  <input type="text" id="goto" placeholder="object id" spellcheck="false">
+  <span class="spacer"></span>
+  <button id="ylock" title="Lock the y range (y)">y-lock</button>
+  <button id="reset" title="Reset zoom (r)">reset zoom</button>
+</header>
+
+<main>
+  <div id="meta"></div>
+  <div id="error">
+    <h2 id="error-title">This object failed to render</h2>
+    <div id="error-message"></div>
+    <pre id="error-traceback"></pre>
+    <button id="error-skip">skip to next object &rarr;</button>
+  </div>
+  <div id="plot"></div>
+  <div id="readout"></div>
+
+  <p class="hint">
+    Drag a coloured line to move it. Drag anywhere else to zoom in wavelength;
+    <kbd>r</kbd> or double-click resets. <kbd>y</kbd> locks the y range,
+    <kbd>&larr;</kbd>/<kbd>&rarr;</kbd> nudge the selected line
+    (<kbd>shift</kbd> for ten pixels), <kbd>[</kbd>/<kbd>]</kbd> change object.
+  </p>
+  <p class="phase-note" id="phase-note"></p>
+</main>
+
+<script src="/static/vendor/uPlot.iife.min.js"></script>
+<script type="module" src="/static/app.js"></script>
+</body>
+</html>

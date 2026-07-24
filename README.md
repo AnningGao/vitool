@@ -1,2 +1,259 @@
 # vitool
-A general-purpose tool for collaborative visual inspection for astronomers
+
+A general-purpose tool for collaborative visual inspection of one-dimensional
+astronomical spectra. Several inspectors work through the same dataset from
+their own browsers; every judgement is attributable, resumable and auditable.
+
+**Status: Phase 1 of four.** What works today is the plotting core — index a set
+of spectra, serve them, zoom, and drag a marker line with a live readout.
+Nothing is recorded yet. See [Build phases](#build-phases) and
+[demand.md](demand.md), the authoritative specification.
+
+---
+
+## Quickstart
+
+```bash
+conda create -n vitool python=3.11 && conda activate vitool
+pip install -e ".[dev]"
+
+vi demo-data --out projects/example/var/demo.fits --n 50
+vi index --project projects/example
+vi serve --project projects/example --port 8000
+```
+
+Open <http://127.0.0.1:8000>. Drag the red Ly-α line and watch the readouts;
+drag anywhere else to zoom in wavelength.
+
+Working over SSH (an HPC login node, a VPS): keep `--host 127.0.0.1` and forward
+the port — VS Code does this automatically, otherwise
+`ssh -L 8000:127.0.0.1:8000 you@host`.
+
+---
+
+## How it works
+
+The loader and the plotter are ordinary Python that you write. They run
+**exactly once per object** and produce a declarative `PlotSpec`. The browser
+receives that spec and owns every subsequent interaction:
+
+```
+   loader.py  ->  plotter.py  ->  PlotSpec  ->  JSON + float32 payload  ->  browser
+   (once per object, server-side)                                          |
+                                                                           v
+                                                    zoom, drag, readouts — no requests
+```
+
+Zooming and dragging a line are *pure view-state operations*: neither recomputes
+any underlying data, so neither needs Python. That is what lets the plot be
+freely definable in Python and still respond in under a millisecond. The one
+subtlety — a readout that needs a derived quantity, such as a redshift from the
+dragged wavelength — is handled by declaring the formula as a string that a
+small parser evaluates in the browser. See
+[docs/adr/0001-client-owned-view-state.md](docs/adr/0001-client-owned-view-state.md).
+
+> If you ever find yourself adding an endpoint that recomputes a plot in
+> response to a UI gesture, stop — you have misunderstood the architecture.
+
+---
+
+## Writing a project
+
+A *project* is a directory with three files.
+
+```
+projects/myproject/
+├── project.toml    # where the data is, and what the form asks
+├── loader.py       # one object -> a dict of arrays
+└── plotter.py      # that dict -> a PlotSpec
+```
+
+### `loader.py`
+
+```python
+def load(object_id: str, ctx) -> dict:
+    row = ctx.index.lookup(object_id)      # -> IndexRow(id, path, hdu, row, order_index, meta)
+    handle = ctx.open(row.path)            # -> a pooled fitsio.FITS handle; do not close it
+    return {
+        "wave": handle["WAVELENGTH"].read(),
+        "flux": handle["FLUX"][row.row, :][0],
+        "ivar": handle["IVAR"][row.row, :][0],
+        "z": float(row.meta["Z"]),
+    }
+```
+
+The returned dictionary is opaque to vitool and is passed straight to `plot()`.
+Put whatever you like in it; arrays should be numpy arrays.
+
+`row.hdu` is the HDU whose **rows define the objects** — the catalog table. The
+flux and inverse variance usually live in *different* HDUs at the same row
+number, exactly as above.
+
+### `plotter.py`
+
+```python
+from vi.spec import PlotSpec, Readout, Trace, VLine
+
+def plot(data: dict) -> PlotSpec:
+    return PlotSpec(
+        traces=[
+            Trace(x=data["wave"], y=data["flux"], label="flux", color="#222222"),
+            Trace(x=data["wave"], y=data["ivar"] ** -0.5, label="sigma",
+                  color="#cc0000", alpha=0.4),
+        ],
+        vlines=[
+            VLine(id="lya", x=1215.67 * (1 + data["z"]),
+                  label="Ly-alpha", draggable=True,
+                  readout=[
+                      Readout(label="lambda_obs", expr="x", fmt=".2f"),
+                      Readout(label="z", expr="x/1215.67 - 1", fmt=".4f"),
+                      Readout(label="flux", trace="flux", fmt=".3g"),
+                  ]),
+        ],
+        xlabel="Observed wavelength [Angstrom]",
+        ylabel="Flux",
+        xlim=(3600, 9800),
+    )
+```
+
+Every field is documented in [`vi/spec.py`](vi/spec.py). In short:
+
+| Class | Purpose |
+|---|---|
+| `Trace` | One curve: `x`, `y`, `label`, `color`, `width`, `alpha`, `kind` (`line`/`scatter`/`step`). `label` must be unique — it is the key `Readout(trace=...)` uses. |
+| `VLine` | A marker line: `id`, `x`, `label`, `draggable`, `color`, `readout`. |
+| `Readout` | One live number: `label`, `expr`, `trace`, `fmt`. |
+| `PlotSpec` | `traces`, `vlines`, `xlabel`, `ylabel`, `title`, `xlim`, `ylim`. |
+
+Non-finite values (`NaN`, `±inf` — e.g. `ivar ** -0.5` where `ivar == 0`) are
+fine in `y`; they are drawn as gaps. They are **not** allowed in `x`, and `x`
+must be ascending.
+
+If `ylim` is set, the y axis is pinned to it. If it is omitted, y refits to
+whatever is inside the visible wavelength window as you zoom.
+
+### Readout expressions
+
+`Readout.expr` is a string, because it is evaluated in the browser. The grammar
+is small and closed:
+
+- numeric literals and the variables `x` (the line's position) and `y` (the
+  named trace interpolated at that position)
+- `+ - * / **`, unary `-`, parentheses
+- `log`, `log10`, `exp`, `sqrt`, `abs`
+
+Anything else — attribute access, comparisons, other function calls — is a parse
+error raised when the project loads, not when somebody first drags a line. There
+is no `eval` and no `new Function` on either side; see
+[`vi/exprcheck.py`](vi/exprcheck.py) and [`vi/static/expr.js`](vi/static/expr.js).
+
+`fmt` is a Python format spec, re-implemented in JavaScript. The supported
+subset is an optional `+`, an optional `.precision`, and one of `f g G e E %`.
+
+### `project.toml`
+
+```toml
+name = "example"
+
+[data]
+glob         = "var/demo.fits"   # a path or a glob, relative to the project directory
+table_hdu    = 1                 # the HDU whose rows are objects
+id_column    = "TARGETID"
+id_list      = "targets.txt"     # optional: only these ids, in this order
+meta_columns = ["Z", "SNR"]      # copied into the index, shown in the header
+
+[index]
+path = "var/index.sqlite"
+
+[[form.fields]]                  # parsed and validated now; rendered in Phase 2
+name     = "quality"
+type     = "radio"               # radio | number | text | checkbox
+options  = ["good", "uncertain", "bad"]
+shortcut = ["1", "2", "3"]
+
+[[form.fields]]
+name   = "z_vi"
+type   = "number"
+source = "vline:lya"             # bind to a line: drag it, and this field follows
+fmt    = ".4f"
+```
+
+Validation is strict — an unknown key is an error, not something quietly
+ignored. A typo in `meta_colums` should not cost anybody a day of inspection.
+
+`id_list` is what makes a large survey practical: a campaign covers a few
+hundred targets, not 1.4 million, and the order of that file is the order they
+are inspected in. A list sorted by anomaly rank is worked through in rank order.
+
+### Errors in your code
+
+A `loader.py` or `plotter.py` that raises does not take down the server. The
+traceback is logged server-side and rendered in the browser in place of the
+plot, with a button to skip to the next object. At startup vitool imports both
+modules and renders the first indexed object, so a project that is broken
+outright fails immediately and loudly.
+
+---
+
+## Commands
+
+| Command | Purpose |
+|---|---|
+| `vi index --project P` | Scan the project's FITS files into `index.sqlite`. |
+| `vi serve --project P` | Run the inspection server. |
+| `vi demo-data --out F` | Write synthetic spectra to try the tool with. |
+
+`vi rebuild`, `vi adduser` and `vi export` arrive with Phases 2 and 3.
+
+---
+
+## Keyboard
+
+| Key | Action |
+|---|---|
+| drag on a line | move it |
+| drag elsewhere | zoom to a wavelength range |
+| `r`, double-click | reset the zoom |
+| `y` | lock / unlock the y range |
+| `←` `→` | nudge the selected line one pixel (`shift` for ten) |
+| `[` `]` | previous / next object |
+
+---
+
+## Development
+
+```bash
+pytest              # 148 tests, including the JavaScript suites via node
+ruff check . && mypy
+node tests/js/test_expr.mjs     # or run the JS suites directly
+node tests/js/test_plot.mjs
+```
+
+Tests generate their own synthetic FITS files and need no real data.
+
+The two expression parsers — one in Python for validation, one in JavaScript for
+evaluation — are driven by the same table of cases in
+[`tests/expr_cases.json`](tests/expr_cases.json). That file is the only thing
+stopping them from drifting apart; add to it when you touch either.
+
+The frontend has no build step and no dependencies beyond the vendored uPlot
+(`vi/static/vendor/`, v1.6.32). Editing `vi/static/*.js` needs only a browser
+reload.
+
+---
+
+## Build phases
+
+| Phase | Contents | Status |
+|---|---|---|
+| 1 | Index, serve, plot, zoom, draggable line with live readout | **done** |
+| 2 | Annotation form, keyboard shortcuts, append-only event log, `vi rebuild`, cursor and resume, prefetch | not started |
+| 3 | Multiple users, argon2 and session cookies, per-user assignment, admin view, revert, export | not started |
+| 4 | Caddy, systemd, Litestream, VPS setup notes | not started |
+
+Phase 1 deliberately records nothing, which is why it has no form UI: there must
+be no screen that looks like it saved a judgement when it did not.
+
+See [VERIFY.md](VERIFY.md) for the manual acceptance pass,
+[CONTEXT.md](CONTEXT.md) for the project's vocabulary, and
+[docs/adr/](docs/adr/) for the decisions that would otherwise be puzzling.

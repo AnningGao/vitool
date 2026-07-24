@@ -1,0 +1,31 @@
+name = "example"
+
+# Where the objects come from. One row of `table_hdu` is one object; the loader
+# is free to read other HDUs at the same row number.
+#
+# Generate the data first:
+#     vi demo-data --out projects/example/var/demo.fits --n 50
+[data]
+glob         = "var/demo.fits"
+table_hdu    = 1
+id_column    = "TARGETID"
+meta_columns = ["Z", "SNR"]
+# id_list    = "targets.txt"   # optional: restrict to these ids, in this order
+
+[index]
+path = "var/index.sqlite"
+
+# Parsed and validated in Phase 1, rendered in Phase 2. `source` binds a field to
+# a vertical line: dragging the line to a feature fills the field in, so nothing
+# has to be transcribed by hand.
+[[form.fields]]
+name     = "quality"
+type     = "radio"
+options  = ["good", "uncertain", "bad"]
+shortcut = ["1", "2", "3"]
+
+[[form.fields]]
+name   = "z_vi"
+type   = "number"
+source = "vline:lya"
+fmt    = ".4f"

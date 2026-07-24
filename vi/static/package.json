@@ -1,0 +1,5 @@
+{
+  "private": true,
+  "type": "module",
+  "_comment": "Only so Node treats these files as ES modules when tests/js runs them. Browsers ignore it; there is no build step and no dependency to install."
+}

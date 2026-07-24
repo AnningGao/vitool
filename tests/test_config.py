@@ -1,0 +1,149 @@
+"""project.toml validation and the startup self-check.
+
+A project that is wrong should say so before it serves a single object, not on
+somebody's hundredth spectrum.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+from vi.app import StartupError, validate_project
+from vi.config import ConfigError, load_project
+from vi.plugin import ProjectRuntime
+
+from .conftest import DEFAULT_TOML, GOOD_PLOTTER, ProjectFactory
+
+MINIMAL = """
+name = "t"
+[data]
+glob = "{data_path}"
+id_column = "TARGETID"
+"""
+
+
+def test_minimal_config_is_enough(make_project: ProjectFactory, demo_fits: Path) -> None:
+    config = make_project(toml=MINIMAL.format(data_path=demo_fits), index=False)
+    assert config.data.table_hdu == 1
+    assert config.data.meta_columns == ()
+    assert config.index_path == config.root / "var" / "index.sqlite"
+
+
+@pytest.mark.parametrize(
+    ("mutation", "message"),
+    [
+        ('meta_colums = ["Z"]', "unknown key"),
+        ("table_hdu = -1", "non-negative integer"),
+        ('id_list = "nope.txt"', "does not exist"),
+    ],
+)
+def test_bad_data_section_is_rejected(
+    make_project: ProjectFactory, demo_fits: Path, mutation: str, message: str
+) -> None:
+    toml = MINIMAL.format(data_path=demo_fits) + mutation + "\n"
+    with pytest.raises(ConfigError, match=message):
+        make_project(toml=toml, index=False)
+
+
+def test_missing_data_file_is_rejected(make_project: ProjectFactory) -> None:
+    toml = MINIMAL.format(data_path="/nowhere/at/all.fits")
+    with pytest.raises(ConfigError, match="does not exist"):
+        make_project(toml=toml, index=False)
+
+
+def test_glob_matching_nothing_is_rejected(make_project: ProjectFactory, tmp_path: Path) -> None:
+    toml = MINIMAL.format(data_path=str(tmp_path / "*.fits"))
+    with pytest.raises(ConfigError, match="matched no files"):
+        make_project(toml=toml, index=False)
+
+
+def test_missing_plotter_is_rejected(tmp_path: Path, demo_fits: Path) -> None:
+    root = tmp_path / "broken"
+    root.mkdir()
+    (root / "project.toml").write_text(MINIMAL.format(data_path=demo_fits))
+    (root / "loader.py").write_text("def load(object_id, ctx): return {}\n")
+    with pytest.raises(ConfigError, match=r"plotter\.py does not exist"):
+        load_project(root)
+
+
+@pytest.mark.parametrize(
+    ("field", "message"),
+    [
+        ('[[form.fields]]\nname="q"\ntype="radio"\n', "radio field needs options"),
+        (
+            '[[form.fields]]\nname="q"\ntype="radio"\noptions=["a","b"]\nshortcut=["1"]\n',
+            "1 shortcuts for 2 options",
+        ),
+        ('[[form.fields]]\nname="q"\ntype="slider"\n', "unknown type"),
+        ('[[form.fields]]\nname="q"\ntype="number"\nsource="lya"\n', 'source must look like'),
+        ('[[form.fields]]\nname="q"\ntype="number"\nfmt=".4q"\n', "unsupported format spec"),
+        (
+            '[[form.fields]]\nname="q"\ntype="text"\n[[form.fields]]\nname="q"\ntype="text"\n',
+            "duplicate field name",
+        ),
+    ],
+)
+def test_bad_form_field_is_rejected(
+    make_project: ProjectFactory, demo_fits: Path, field: str, message: str
+) -> None:
+    toml = MINIMAL.format(data_path=demo_fits) + "\n" + field
+    with pytest.raises(ConfigError, match=message):
+        make_project(toml=toml, index=False)
+
+
+def test_startup_check_rejects_a_form_bound_to_a_missing_vline(
+    make_project: ProjectFactory, demo_fits: Path
+) -> None:
+    toml = DEFAULT_TOML.format(name="t", data_path=demo_fits, extra_data="").replace(
+        'source = "vline:lya"', 'source = "vline:ghost"'
+    )
+    config = make_project(toml=toml)
+    runtime = ProjectRuntime(config)
+    try:
+        with pytest.raises(StartupError, match="has no such vline"):
+            validate_project(runtime)
+    finally:
+        runtime.close()
+
+
+def test_startup_check_rejects_a_binding_with_nothing_to_derive(
+    make_project: ProjectFactory, demo_fits: Path
+) -> None:
+    plotter = GOOD_PLOTTER.replace(
+        'Readout(label="lambda_obs", expr="x", fmt=".2f"),', ""
+    ).replace('Readout(label="z", expr="x/1215.67 - 1", fmt=".4f"),', "")
+    config = make_project(plotter=plotter)
+    runtime = ProjectRuntime(config)
+    try:
+        with pytest.raises(StartupError, match="no readout with an expr"):
+            validate_project(runtime)
+    finally:
+        runtime.close()
+
+
+def test_startup_check_rejects_an_empty_index(
+    make_project: ProjectFactory, demo_fits: Path, tmp_path: Path
+) -> None:
+    config = make_project()
+    from vi.db import open_index
+
+    with open_index(config.index_path) as conn:
+        conn.execute("DELETE FROM objects")
+        conn.commit()
+
+    runtime = ProjectRuntime(config)
+    try:
+        with pytest.raises(StartupError, match="contains no objects"):
+            validate_project(runtime)
+    finally:
+        runtime.close()
+
+
+def test_startup_check_passes_for_a_healthy_project(make_project: ProjectFactory) -> None:
+    runtime = ProjectRuntime(make_project())
+    try:
+        validate_project(runtime)
+    finally:
+        runtime.close()
