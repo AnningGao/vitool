@@ -135,6 +135,13 @@ export function interpolateAt(xs, ys, target) {
   return y0 + ((y1 - y0) * (target - x0)) / (x1 - x0);
 }
 
+/** Inclusive index range of the samples inside `[min, max]`, widened to cover the edges. */
+export function visibleIndexRange(xs, min, max) {
+  const first = Math.max(0, lastAtOrBefore(xs, min));
+  const last = Math.min(xs.length - 1, lastAtOrBefore(xs, max) + 1);
+  return last > first ? [first, last] : [0, xs.length - 1];
+}
+
 /**
  * A y range that ignores sky-subtraction spikes but never hides real structure.
  *
@@ -267,6 +274,7 @@ export class SpectrumPlot {
     this.dragging = null;
     this.yLock = null;
     this.initialX = null;
+    this.viewX = null;
     this.data = null;
 
     const options = plotOptions || {};
@@ -282,10 +290,12 @@ export class SpectrumPlot {
     this._onPointerUp = this._onPointerUp.bind(this);
     this._onPointerDown = this._onPointerDown.bind(this);
     this._onMouseDownCapture = this._onMouseDownCapture.bind(this);
+    this._onDoubleClick = this._onDoubleClick.bind(this);
     this._onResize = this._onResize.bind(this);
 
     this.plotEl.addEventListener('pointerdown', this._onPointerDown, true);
     this.plotEl.addEventListener('mousedown', this._onMouseDownCapture, true);
+    this.plotEl.addEventListener('dblclick', this._onDoubleClick, true);
     window.addEventListener('resize', this._onResize);
   }
 
@@ -295,6 +305,7 @@ export class SpectrumPlot {
     this.data = buildData(meta, buffer);
     this.meta = meta;
     this.yLock = null;
+    this.viewX = null;
 
     const { xs, series, traces } = this.data;
     const xmin = meta.xlim ? meta.xlim[0] : xs[0];
@@ -310,7 +321,20 @@ export class SpectrumPlot {
         y: false,
       },
       scales: {
-        x: { time: false },
+        x: {
+          time: false,
+          // uPlot builds the new scales in a pending object and only commits
+          // them to u.scales after every range callback has run, so by the time
+          // it asks the y scale for its range, u.scales.x still holds the
+          // *previous* window. The x callback runs first and receives the new
+          // one, so this is where the visible window is captured. Reading
+          // u.scales.x in _yRange instead left the clip a zoom behind, and a
+          // zoom followed by a reset did not return to where it started.
+          range: (u, min, max) => {
+            this.viewX = [min, max];
+            return [min, max];
+          },
+        },
         y: meta.ylim
           ? { range: () => [meta.ylim[0], meta.ylim[1]] }
           : { range: (u, dataMin, dataMax) => this._yRange(u, dataMin, dataMax) },
@@ -372,14 +396,13 @@ export class SpectrumPlot {
     return uPlot.rangeNum(range.min, range.max, 0.1, true);
   }
 
-  /** Index range of the samples inside the current x window, inclusive. */
+  /** Index range of the samples inside the window uPlot is currently applying. */
   _visibleIndices(u) {
     const xs = this.data.xs;
-    const scale = u.scales.x;
-    if (scale == null || scale.min == null) return [0, xs.length - 1];
-    const first = Math.max(0, lastAtOrBefore(xs, scale.min));
-    const last = Math.min(xs.length - 1, lastAtOrBefore(xs, scale.max) + 1);
-    return last > first ? [first, last] : [0, xs.length - 1];
+    // viewX is the range uPlot is moving to; u.scales.x is where it still is.
+    const [min, max] = this.viewX ?? [u.scales.x?.min, u.scales.x?.max];
+    if (min == null || max == null) return [0, xs.length - 1];
+    return visibleIndexRange(xs, min, max);
   }
 
   /**
@@ -756,6 +779,17 @@ export class SpectrumPlot {
     }
   }
 
+  // uPlot's own double-click resets x to the *data* range, which is not the
+  // initial view whenever a PlotSpec sets xlim — for the DESI project the grid
+  // runs 24 A past it. Taking the gesture ourselves makes double-click and `r`
+  // do the same thing, so a zoom and its undo agree.
+  _onDoubleClick(event) {
+    if (!this.uplot) return;
+    event.stopPropagation();
+    event.preventDefault();
+    this.resetZoom();
+  }
+
   _onPointerMove(event) {
     if (!this.dragging) return;
     const rect = this.uplot.over.getBoundingClientRect();
@@ -823,6 +857,7 @@ export class SpectrumPlot {
     this.destroyChart();
     this.plotEl.removeEventListener('pointerdown', this._onPointerDown, true);
     this.plotEl.removeEventListener('mousedown', this._onMouseDownCapture, true);
+    this.plotEl.removeEventListener('dblclick', this._onDoubleClick, true);
     window.removeEventListener('resize', this._onResize);
   }
 }

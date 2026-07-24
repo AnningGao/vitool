@@ -199,6 +199,21 @@ class ProjectRuntime:
                 self._cache.popitem(last=False)
         return rendered
 
+    def is_cached(self, object_id: str) -> bool:
+        """Whether a rendered payload is currently held for this object."""
+        with self._cache_lock:
+            return object_id in self._cache
+
+    def clear_cache(self) -> None:
+        """Drop every cached payload.
+
+        Safe at any moment and from any thread — that is the point of the cache
+        holding no state of record. Prefetch jobs already in flight simply
+        repopulate it.
+        """
+        with self._cache_lock:
+            self._cache.clear()
+
     def submit(self, object_id: str) -> Future[RenderedObject]:
         """Queue a render without waiting for it. Used by the prefetcher."""
         return self._executor.submit(self._render_cached, object_id)

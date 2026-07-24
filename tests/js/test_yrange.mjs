@@ -6,7 +6,7 @@
 // filter window is never pushed off the axis, however aggressive the clip. A
 // one-pixel sky residual is exactly what should go.
 
-import { robustYRange } from '../../vi/static/plot.js';
+import { SpectrumPlot, robustYRange, visibleIndexRange } from '../../vi/static/plot.js';
 
 let failures = 0;
 let checks = 0;
@@ -139,6 +139,67 @@ function gaussian(y, centre, width, amplitude) {
   for (let i = 0; i < 200; i += 1) robustYRange([y, y], 0, 7780, OPTS);
   const per = Number(process.hrtime.bigint() - start) / 200 / 1e6;
   check(`two 7781-px series cost ${per.toFixed(2)} ms per zoom`, per < 20);
+}
+
+// -- the window uPlot is moving to, not the one it is still on ------------
+//
+// uPlot builds new scales in a pending object and commits them to u.scales only
+// after every range callback has run. Reading u.scales.x inside the y callback
+// therefore gave the *previous* window, so the clip lagged one interaction
+// behind and a zoom followed by a reset did not return to where it started.
+{
+  const xs = Float64Array.from({ length: 1000 }, (_, i) => 3600 + i * 6.2);
+  const plot = Object.create(SpectrumPlot.prototype);
+  plot.data = { xs };
+
+  // u.scales.x is stale: it still holds the zoomed-in window.
+  const stale = { scales: { x: { min: 5000, max: 5100 } } };
+
+  plot.viewX = [xs[0], xs[xs.length - 1]];
+  const reset = plot._visibleIndices(stale);
+  check('the pending full window wins over the stale zoomed one',
+    reset[0] === 0 && reset[1] === xs.length - 1, `got [${reset}]`);
+
+  plot.viewX = [5000, 5100];
+  stale.scales.x = { min: xs[0], max: xs[xs.length - 1] };
+  const zoomed = plot._visibleIndices(stale);
+  check('and the pending zoomed window wins over the stale full one',
+    zoomed[1] - zoomed[0] < 40, `got [${zoomed}] spanning ${zoomed[1] - zoomed[0]}`);
+
+  // Round trip: zoom in, then back out, must land on the original window.
+  plot.viewX = [xs[0], xs[xs.length - 1]];
+  const back = plot._visibleIndices(stale);
+  check('zoom then reset returns the identical window',
+    back[0] === reset[0] && back[1] === reset[1], `${back} vs ${reset}`);
+
+  plot.viewX = null;
+  const fallback = plot._visibleIndices({ scales: { x: { min: 5000, max: 5100 } } });
+  check('with nothing pending it falls back to u.scales', fallback[1] - fallback[0] < 40);
+}
+
+// -- and the y range that follows from it round-trips exactly --------------
+{
+  const y = continuum(2000);
+  y[900] = 700;
+  const full = robustYRange([y], 0, 1999, OPTS);
+  const zoomed = robustYRange([y], 1200, 1600, OPTS);
+  const backAgain = robustYRange([y], 0, 1999, OPTS);
+  check('the same window always gives the same range',
+    full.min === backAgain.min && full.max === backAgain.max);
+  check('a spike-free window really is different', zoomed.max !== full.max);
+}
+
+// -- index window edges -----------------------------------------------------
+{
+  const xs = Float64Array.from([10, 20, 30, 40, 50]);
+  check('exact bounds', JSON.stringify(visibleIndexRange(xs, 10, 50)) === '[0,4]');
+  // [22,38] is covered by samples 20, 30 and 40 — one either side of the
+  // window, and no further, so the clip sees exactly what is on screen.
+  check('interior widens by one sample either side',
+    JSON.stringify(visibleIndexRange(xs, 22, 38)) === '[1,3]',
+    JSON.stringify(visibleIndexRange(xs, 22, 38)));
+  check('a window past the data falls back to everything',
+    JSON.stringify(visibleIndexRange(xs, 100, 200)) === '[0,4]');
 }
 
 console.log(`${checks - failures}/${checks} checks passed`);
