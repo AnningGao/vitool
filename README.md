@@ -262,7 +262,13 @@ had been revised, undo restores the earlier answer: you withdrew the correction,
 not the whole judgement. Undo does not move the cursor.
 
 **Skip** (`s`) moves on without recording. A skip is explicitly not a judgement
-and does not count towards an object's inspections.
+and does not count towards an object's inspections. It is offered only before
+an answer exists: once you have recorded something, the action is undo, and the
+server refuses a skip that would contradict a judgement sitting next to it.
+
+**Batch view** (`b`, or the button) lists every source you are holding with its
+state — inspected, skipped, or not inspected yet — alongside its catalog
+columns and your answer. Clicking a row jumps to it.
 
 ### Accounts
 
@@ -448,6 +454,7 @@ outright fails immediately and loudly.
 | drag on a line | move it |
 | drag elsewhere | zoom to a wavelength range |
 | `r`, double-click | reset the zoom |
+| `b` | show the batch overview |
 | `Enter` | record the form and advance |
 | `s` | skip this object without recording |
 | `u` | undo your record for this object |
@@ -463,7 +470,7 @@ outright fails immediately and loudly.
 ## Development
 
 ```bash
-pytest              # 301 tests, including the JavaScript suites via node
+pytest              # 307 tests, including the JavaScript suites via node
 ruff check . && mypy
 node tests/js/test_expr.mjs     # or run the JS suites directly
 node tests/js/test_plot.mjs

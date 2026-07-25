@@ -109,6 +109,28 @@ def me(request: Request) -> dict[str, Any]:
     }
 
 
+@router.get("/batch")
+def batch_overview(request: Request) -> dict[str, Any]:
+    """Every source in the current batch and what this inspector has done to it.
+
+    The catalog columns come along so the pane can be scanned for the object you
+    half-remember, rather than only by identifier.
+    """
+    user = current_user(request)
+    store = get_store(request)
+    rows = batch.batch_status(store.conn, user.id)
+    for row in rows:
+        try:
+            row["meta"] = store.index.lookup(row["object_id"]).meta
+        except KeyError:  # re-indexed away while leased
+            row["meta"] = {}
+    return {
+        "objects": rows,
+        "progress": batch.batch_progress(store.conn, user.id),
+        "cursor": store.cursor(user),
+    }
+
+
 @router.post("/batch")
 def take_batch(request: Request, body: dict[str, Any] = BODY) -> dict[str, Any]:
     """Take a new batch, abandoning whatever is left of the current one.

@@ -38,7 +38,7 @@ FIELD_TYPES = ("radio", "number", "text", "checkbox")
 # Keys the plot and the navigation already own. A form shortcut that collided
 # with one would silently do two things at once, so it is a load-time error.
 RESERVED_KEYS = frozenset(
-    {"r", "y", "c", "g", "u", "s", "[", "]", "Enter", "ArrowLeft", "ArrowRight"}
+    {"r", "y", "c", "g", "u", "s", "b", "[", "]", "Enter", "ArrowLeft", "ArrowRight"}
 )
 
 

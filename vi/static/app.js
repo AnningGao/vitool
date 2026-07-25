@@ -125,6 +125,7 @@ function applyPosition(position) {
   state.form?.setValues(position.recorded ? position.recorded.form : null);
   updateBatch(position);
   updateSubmitNote();
+  if (!el('overview-pane').hidden) renderOverview();
 }
 
 async function loadObject(objectId) {
@@ -349,6 +350,138 @@ function updateBatch(position) {
   }
 }
 
+// --------------------------------------------------------------------------
+// batch overview
+// --------------------------------------------------------------------------
+
+/** Count each state in a batch listing. Pure, so it can be tested without a DOM. */
+export function batchCounts(objects) {
+  const counts = { inspected: 0, skipped: 0, pending: 0 };
+  for (const row of objects) counts[row.status] += 1;
+  return counts;
+}
+
+/** "12 inspected · 3 skipped · 5 to do", omitting whichever are zero. */
+export function summariseBatch(objects) {
+  const counts = batchCounts(objects);
+  const parts = [];
+  if (counts.inspected) parts.push(`${counts.inspected} inspected`);
+  if (counts.skipped) parts.push(`${counts.skipped} skipped`);
+  if (counts.pending) parts.push(`${counts.pending} to do`);
+  return parts.length ? parts.join(' · ') : 'nothing in this batch';
+}
+
+/**
+ * Column definitions for the batch pane.
+ *
+ * Header and cells are generated from this one list, so a column's label and
+ * its values cannot end up aligned differently — which is exactly what happened
+ * when the two were built separately: right-aligned numbers under left-aligned
+ * headings.
+ */
+export function overviewColumns(metaKeys) {
+  return [
+    { key: 'position', label: '#', cls: 'num' },
+    { key: 'object', label: 'Source' },
+    { key: 'status', label: 'Status' },
+    ...metaKeys.map((name) => ({ key: `meta:${name}`, label: name, cls: 'num' })),
+    { key: 'answer', label: 'Answer' },
+  ];
+}
+
+/** The text of one cell. Numbers are rounded for width, not for meaning. */
+export function overviewCell(column, row) {
+  if (column.key === 'position') return String(row.order_index + 1);
+  if (column.key === 'object') return row.object_id;
+  if (column.key === 'status') return row.status === 'pending' ? 'not inspected' : row.status;
+  if (column.key === 'answer') {
+    return row.form
+      ? Object.entries(row.form).map(([k, v]) => `${k}: ${v ?? '—'}`).join('  ')
+      : '';
+  }
+  const value = (row.meta || {})[column.key.slice(5)];
+  if (value == null) return '—';
+  return typeof value === 'number' ? String(Number(value.toPrecision(5))) : String(value);
+}
+
+async function renderOverview() {
+  const body = await request('/api/batch');
+  el('overview-counts').textContent = summariseBatch(body.objects);
+
+  const host = el('overview-body');
+  host.textContent = '';
+  if (!body.objects.length) {
+    const empty = document.createElement('p');
+    empty.className = 'muted';
+    empty.style.padding = '16px';
+    empty.textContent = 'You are not holding any sources.';
+    host.appendChild(empty);
+    return;
+  }
+
+  const columns = overviewColumns(Object.keys(body.objects[0].meta || {}).slice(0, 3));
+  const table = document.createElement('table');
+  const head = document.createElement('tr');
+  for (const column of columns) {
+    const th = document.createElement('th');
+    th.textContent = column.label;
+    if (column.cls) th.className = column.cls;
+    head.appendChild(th);
+  }
+  table.createTHead().appendChild(head);
+
+  const tbody = table.createTBody();
+  for (const row of body.objects) {
+    const tr = document.createElement('tr');
+    tr.classList.toggle('here', row.order_index === body.cursor);
+
+    for (const column of columns) {
+      const td = document.createElement('td');
+      if (column.cls) td.className = column.cls;
+
+      if (column.key === 'object') {
+        const code = document.createElement('code');
+        code.textContent = row.object_id;
+        td.appendChild(code);
+      } else if (column.key === 'status') {
+        const badge = document.createElement('span');
+        badge.className = `badge badge-${row.status}`;
+        badge.textContent = overviewCell(column, row);
+        td.appendChild(badge);
+        if (row.status === 'inspected' && row.skipped) {
+          // Only possible for records made before skipping an answered source
+          // was refused; saying so is better than quietly picking one.
+          const note = document.createElement('span');
+          note.className = 'also-skipped';
+          note.textContent = ' also skipped';
+          td.appendChild(note);
+        }
+      } else {
+        td.textContent = overviewCell(column, row);
+        if (column.key === 'answer') td.className = 'muted';
+      }
+      tr.appendChild(td);
+    }
+
+    // The pane is also how you get back to something: a list of your own work
+    // you could not navigate would only be half useful.
+    tr.addEventListener('click', async () => {
+      await go(await request(`/api/goto/${row.order_index}`));
+      toggleOverview(false);
+    });
+    tbody.appendChild(tr);
+  }
+  host.appendChild(table);
+}
+
+async function toggleOverview(show) {
+  const pane = el('overview-pane');
+  const next = show === undefined ? pane.hidden : show;
+  pane.hidden = !next;
+  el('overview').classList.toggle('active', next);
+  if (next) await renderOverview();
+}
+
 function updateClipStatus() {
   const { clipped, total } = state.plot.clipInfo;
   el('clip').classList.toggle('active', state.plot.clipOutliers);
@@ -413,6 +546,9 @@ function onKeyDown(event) {
       break;
     case 'g':
       cycleSelection();
+      break;
+    case 'b':
+      toggleOverview();
       break;
     case '[':
       step(-1);
@@ -484,6 +620,8 @@ async function boot() {
     event.target.classList.toggle('active', state.plot.toggleYLock());
   });
   el('error-skip').addEventListener('click', () => step(1));
+  el('overview').addEventListener('click', () => toggleOverview());
+  el('overview-close').addEventListener('click', () => toggleOverview(false));
   el('logout').addEventListener('click', signOut);
   el('logout-2').addEventListener('click', signOut);
   el('next-batch').addEventListener('click', () => takeBatch(el('next-batch-size').value));
@@ -505,4 +643,6 @@ async function boot() {
   await go(position);
 }
 
-boot();
+// Only in a browser: the test runner imports this module for its pure helpers,
+// and starting the page from an import would fire requests at nothing.
+if (typeof document !== 'undefined') boot();

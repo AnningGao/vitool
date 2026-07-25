@@ -27,6 +27,7 @@ does come back round, the page says so.
 
 from __future__ import annotations
 
+import json
 import secrets
 import sqlite3
 import threading
@@ -44,6 +45,7 @@ _ALLOCATION_LOCK = threading.Lock()
 __all__ = [
     "Batch",
     "allocate",
+    "batch_status",
     "current_batch",
     "release_all",
     "release_idle",
@@ -211,6 +213,42 @@ def current_batch(conn: sqlite3.Connection, user_id: int) -> Batch | None:
         object_ids=tuple(str(row["object_id"]) for row in rows),
         requested=len(rows),
     )
+
+
+def batch_status(conn: sqlite3.Connection, user_id: int) -> list[dict[str, Any]]:
+    """Every source in this inspector's batch, with what they have done to it.
+
+    ``status`` is one of ``inspected``, ``skipped`` or ``pending``. A source can
+    carry both a judgement and a skip — the tool refuses that now, but records
+    made before it did still exist — and in that case the judgement wins, because
+    an answer is a stronger statement than a decision not to answer. ``skipped``
+    stays in the row so the pane can be honest about it.
+    """
+    rows = conn.execute(
+        "SELECT a.order_index, a.object_id, "
+        "       r.ts AS recorded_ts, r.payload_json, "
+        "       k.n AS skip_count, k.last_ts AS skipped_ts "
+        "FROM assignments AS a "
+        "LEFT JOIN results AS r ON r.object_id = a.object_id AND r.user_id = a.user_id "
+        "LEFT JOIN skips   AS k ON k.object_id = a.object_id AND k.user_id = a.user_id "
+        "WHERE a.user_id = ? ORDER BY a.order_index",
+        (user_id,),
+    )
+    out = []
+    for row in rows:
+        inspected = row["recorded_ts"] is not None
+        skipped = row["skip_count"] is not None
+        out.append(
+            {
+                "order_index": int(row["order_index"]),
+                "object_id": str(row["object_id"]),
+                "status": "inspected" if inspected else "skipped" if skipped else "pending",
+                "skipped": skipped,
+                "ts": row["recorded_ts"] or row["skipped_ts"],
+                "form": json.loads(row["payload_json"]) if row["payload_json"] else None,
+            }
+        )
+    return out
 
 
 def batch_progress(conn: sqlite3.Connection, user_id: int) -> dict[str, Any]:

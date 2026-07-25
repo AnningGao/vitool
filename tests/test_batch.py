@@ -7,7 +7,7 @@ import threading
 import pytest
 from fastapi.testclient import TestClient
 
-from vi import batch
+from vi import assign, batch
 from vi.app import create_app
 from vi.config import ProjectConfig
 from vi.indexing import ObjectIndex
@@ -31,21 +31,39 @@ def store(make_project: ProjectFactory) -> RuntimeStore:
 
 
 @pytest.fixture
-def two_pass_store(make_project: ProjectFactory, demo_fits: object) -> RuntimeStore:
-    """A project needing two inspections, so deficit ordering is observable."""
-    toml = DEFAULT_TOML.format(name="two", data_path=demo_fits, extra_data="") + (
-        "\n[assignment]\ninspections = 2\n"
-    )
-    config = make_project(name="two", toml=toml)
-    index = ObjectIndex(config.index_path)
-    runtime = RuntimeStore(config, index)
-    runtime.ensure_user("ana", role="inspector")
-    runtime.ensure_user("ben", role="inspector")
+def store_needing(make_project: ProjectFactory, demo_fits: object) -> object:
+    """Build a store whose project needs ``n`` inspections of every source.
+
+    The per-inspector rules only become observable above a target of 1: with a
+    target of 1 a judged source leaves the pool for *everybody*, so a test can
+    pass without the per-user exclusion existing at all.
+    """
+    made: list[tuple[RuntimeStore, ObjectIndex]] = []
+
+    def build(n: int) -> RuntimeStore:
+        toml = DEFAULT_TOML.format(name=f"n{n}", data_path=demo_fits, extra_data="") + (
+            f"\n[assignment]\ninspections = {n}\n"
+        )
+        config = make_project(name=f"n{n}", toml=toml)
+        index = ObjectIndex(config.index_path)
+        runtime = RuntimeStore(config, index)
+        runtime.ensure_user("ana", role="inspector")
+        runtime.ensure_user("ben", role="inspector")
+        made.append((runtime, index))
+        return runtime
+
     try:
-        yield runtime
+        yield build
     finally:
-        runtime.close()
-        index.close()
+        for runtime, index in made:
+            runtime.close()
+            index.close()
+
+
+@pytest.fixture
+def two_pass_store(store_needing: object) -> RuntimeStore:
+    """A project needing two inspections, so deficit ordering is observable."""
+    return store_needing(2)  # type: ignore[operator,no-any-return]
 
 
 def ids(taken: batch.Batch) -> list[str]:
@@ -131,12 +149,80 @@ def test_a_source_at_target_leaves_the_pool(store: RuntimeStore) -> None:
     assert taken[0] not in ids(batch.allocate(store.conn, ben.id, store.config, 6))
 
 
-def test_an_inspector_is_never_offered_their_own_judgement_twice(store: RuntimeStore) -> None:
+@pytest.mark.parametrize("target", [1, 2, 3, 5])
+def test_an_inspector_is_never_offered_their_own_judgement_twice(
+    store_needing: object, target: int
+) -> None:
+    """One source, one inspector, at most once — whatever the target is set to.
+
+    This is what makes ``[assignment] inspections = n`` mean *n distinct
+    people*. The target is parametrized because at 1 the property holds for the
+    wrong reason: a judged source has reached its target and leaves the pool for
+    everybody, so the per-inspector exclusion is never asked to do anything. It
+    is only above 1 that the source stays in circulation for others while having
+    to stay out of its own inspector's way.
+    """
+    store = store_needing(target)  # type: ignore[operator]
+    ana, ben = store.user("ana"), store.user("ben")
+    taken = ids(batch.allocate(store.conn, ana.id, store.config, 6))
+    judged = taken[0]
+    store.record_submit(ana, judged, {"quality": "good", "z_vi": 1.0})
+    batch.release_user(store.conn, ana.id)
+
+    assert judged not in ids(batch.allocate(store.conn, ana.id, store.config, 6))
+    batch.release_user(store.conn, ana.id)
+    # ...while for anyone else it is simply a source that still needs doing.
+    offered_to_ben = ids(batch.allocate(store.conn, ben.id, store.config, 6))
+    assert (judged in offered_to_ben) is (target > 1)
+
+
+def test_her_own_judgement_is_withheld_even_when_she_has_nothing_else_to_do(
+    two_pass_store: RuntimeStore,
+) -> None:
+    """A skip defers a source; a judgement removes it.
+
+    The difference matters exactly when the pool runs dry, which is where a
+    merely-deprioritised source would resurface. Ana has judged all six once,
+    every one of them is still an inspection short of the target of two, and the
+    correct answer is nonetheless that she has no work left.
+    """
+    store = two_pass_store
+    ana, ben = store.user("ana"), store.user("ben")
+    everything = ids(batch.allocate(store.conn, ana.id, store.config, 6))
+    for object_id in everything:
+        store.record_submit(ana, object_id, {"quality": "good", "z_vi": 1.0})
+    batch.release_user(store.conn, ana.id)
+
+    assert batch.pool_size(store.conn, ana.id, store.config) == 0
+    assert batch.allocate(store.conn, ana.id, store.config, 6).size == 0
+    # The campaign is half done, not finished: all six are still ben's to do.
+    assert batch.pool_size(store.conn, ben.id, store.config) == len(everything)
+
+
+def test_a_batch_never_contains_the_same_source_twice(two_pass_store: RuntimeStore) -> None:
+    # The candidate query joins four tables; a join that fanned out would hand
+    # somebody the same spectrum twice in one sitting.
+    taken = ids(batch.allocate(two_pass_store.conn, two_pass_store.user("ana").id,
+                               two_pass_store.config, 6))
+    assert len(taken) == len(set(taken))
+
+
+def test_one_inspector_revising_is_still_one_inspection(two_pass_store: RuntimeStore) -> None:
+    """Changing your mind is not a second opinion.
+
+    Without this, an inspector could satisfy a target of two on their own by
+    submitting twice, and the campaign would report a source as doubly checked
+    when one person had looked at it.
+    """
+    store = two_pass_store
     ana = store.user("ana")
     taken = ids(batch.allocate(store.conn, ana.id, store.config, 6))
     store.record_submit(ana, taken[0], {"quality": "good", "z_vi": 1.0})
+    store.record_submit(ana, taken[0], {"quality": "bad", "z_vi": 2.0})
     batch.release_user(store.conn, ana.id)
-    assert taken[0] not in ids(batch.allocate(store.conn, ana.id, store.config, 6))
+
+    assert assign.inspections_done(store.conn, taken[0]) == 1
+    assert taken[0] in ids(batch.allocate(store.conn, store.user("ben").id, store.config, 6))
 
 
 def test_a_leased_source_is_invisible_to_everyone_else(store: RuntimeStore) -> None:
@@ -350,6 +436,59 @@ def test_the_skipped_before_notice_appears_when_it_comes_round(
         assert back["object_id"] == first
         assert back["skipped_before"]["reason"] == "noisy"
         assert back["skipped_before"]["n"] == 1
+
+
+def test_the_batch_overview_reports_each_source_state(make_project: ProjectFactory) -> None:
+    """The pane behind the `batch view` button: where you are in what you hold."""
+    config = make_project()
+    with open_client(config, size=4) as client:
+        held = client.get("/api/me").json()["batch"]["objects"]
+        client.post(
+            "/api/result",
+            json={"kind": "submit", "object_id": held[0],
+                  "form": {"quality": "good", "z_vi": 2.0}},
+        )
+        client.post("/api/result", json={"kind": "skip", "object_id": held[1], "reason": "noisy"})
+
+        body = client.get("/api/batch").json()
+        rows = {row["object_id"]: row for row in body["objects"]}
+
+    assert [row["order_index"] for row in body["objects"]] == [0, 1, 2, 3]
+    assert rows[held[0]]["status"] == "inspected"
+    assert rows[held[0]]["form"] == {"quality": "good", "z_vi": 2.0}
+    assert rows[held[1]]["status"] == "skipped"
+    assert rows[held[2]]["status"] == "pending"
+    assert rows[held[3]]["status"] == "pending"
+    # Catalog columns come along so the pane can be scanned by what the source
+    # is, not only by its identifier.
+    assert set(rows[held[0]]["meta"]) == {"Z", "SNR"}
+    assert body["progress"]["answered"] == 1
+    assert body["progress"]["skipped"] == 1
+
+
+def test_the_overview_shows_a_judgement_over_a_stale_skip(store: RuntimeStore) -> None:
+    """Records made before skipping an answered source was refused still exist.
+
+    An answer is a stronger statement than a decision not to answer, so it wins
+    the status — but the skip stays visible in the row rather than being quietly
+    dropped.
+    """
+    ana = store.user("ana")
+    held = ids(batch.allocate(store.conn, ana.id, store.config, 2))
+    store.record_skip(ana, held[0], "changed my mind")
+    store.record_submit(ana, held[0], {"quality": "good", "z_vi": 2.0})
+
+    row = next(r for r in batch.batch_status(store.conn, ana.id) if r["object_id"] == held[0])
+    assert row["status"] == "inspected"
+    assert row["skipped"] is True
+
+
+def test_the_overview_of_an_empty_batch(make_project: ProjectFactory) -> None:
+    config = make_project()
+    with TestClient(create_app(config.root)) as client:
+        body = client.get("/api/batch").json()
+    assert body["objects"] == []
+    assert body["progress"]["total"] == 0
 
 
 def test_two_inspectors_get_disjoint_batches_over_http(make_project: ProjectFactory) -> None:

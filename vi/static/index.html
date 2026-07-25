@@ -271,6 +271,40 @@
   .batch-done.shown { display: block; }
   .batch-done p { margin: 0 0 10px; }
   .batch-done label { font-weight: 600; }
+
+  /* Batch overview: where you are in the work you are holding. */
+  .overview {
+    margin: 12px 0;
+    border: 1px solid var(--line);
+    border-radius: 4px;
+    background: #fff;
+  }
+  .overview-head {
+    display: flex; align-items: center; gap: 10px;
+    padding: 8px 12px; border-bottom: 1px solid var(--line); background: var(--panel);
+  }
+  .overview-head .spacer { flex: 1; }
+  .overview .muted { color: var(--muted); }
+  .overview table { border-collapse: collapse; width: 100%; font-size: 13px; }
+  .overview th, .overview td { text-align: left; padding: 5px 12px; border-bottom: 1px solid #eee; }
+  .overview th { color: var(--muted); font-weight: 600; }
+  .overview td.num, .overview th.num { text-align: right; font-variant-numeric: tabular-nums; }
+  .overview tbody tr { cursor: pointer; }
+  .overview tbody tr:hover { background: #eef4fb; }
+  .overview tr.here { background: #e8f0fa; }
+  .overview tr.here td:first-child::before { content: "▸ "; color: var(--accent); }
+  .overview code { font-family: ui-monospace, Menlo, Consolas, monospace; }
+
+  /* One badge per state, so the pane can be read at a glance rather than word
+     by word. */
+  .badge {
+    display: inline-block; padding: 1px 8px; border-radius: 10px;
+    font-size: 12px; font-weight: 600;
+  }
+  .badge-inspected { background: #e3f2e8; color: #1f6b3f; }
+  .badge-skipped   { background: #fdf0dc; color: #8a4f00; }
+  .badge-pending   { background: #eee; color: #666; }
+  .also-skipped { color: #a15c00; font-size: 12px; }
 </style>
 </head>
 <body>
@@ -282,6 +316,7 @@
   <span class="insp" id="insp"></span>
   <input type="text" id="goto" placeholder="object id" spellcheck="false">
   <span class="spacer"></span>
+  <button id="overview" title="Show every source in this batch (b)">batch view</button>
   <span class="batch" id="batch-progress"></span>
   <span class="clip-count" id="clip-count"></span>
   <button id="clip" title="Ignore sky-residual spikes when scaling y (c)">clip spikes</button>
@@ -303,6 +338,16 @@
   <div id="plot"></div>
   <div id="readout"></div>
   <div id="groups"></div>
+
+  <div id="overview-pane" class="overview" hidden>
+    <div class="overview-head">
+      <b>This batch</b>
+      <span id="overview-counts" class="muted"></span>
+      <span class="spacer"></span>
+      <button id="overview-close">close</button>
+    </div>
+    <div id="overview-body"></div>
+  </div>
 
   <div id="batch-done" class="batch-done">
     <p id="batch-done-text"></p>

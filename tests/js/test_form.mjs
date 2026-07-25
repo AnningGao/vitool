@@ -92,7 +92,7 @@ function elements({ quality = null, line_id = null, z = '', note = '', flagged =
 
   // vi/config.py rejects a shortcut colliding with a plot key, so these keys
   // must never resolve to a form action.
-  for (const reserved of ['r', 'y', 'c', 'g', 'u', 's', '[', ']', 'Enter']) {
+  for (const reserved of ['r', 'y', 'c', 'g', 'u', 's', 'b', '[', ']', 'Enter']) {
     check(`reserved key ${reserved} is not a form shortcut`, resolveShortcut(DEFINITION, reserved) === null);
   }
 }

@@ -5,7 +5,7 @@ parsers, and the readout interpolation:
 
 ```bash
 conda activate vitool
-pytest -q          # 301 tests, JavaScript suites included via node
+pytest -q          # 307 tests, JavaScript suites included via node
 ruff check . && mypy
 ```
 
@@ -211,6 +211,15 @@ vi serve --project projects/desi --port 8000
     - [ ] Cara can sign in immediately, no restart.
     - [ ] `vi rebuild --project projects/desi --into /tmp/check.sqlite` still
           matches the live database, accounts and password hashes included.
+
+21. **Batch view.** Press `b` or click *batch view*, part-way through a batch.
+    - [ ] Every source you hold is listed, in batch order, with a badge:
+          inspected / skipped / not inspected.
+    - [ ] The row you are on is marked; clicking any row jumps to it.
+    - [ ] The summary counts match the badges beneath them.
+    - [ ] Record or skip something with the pane open — it updates immediately.
+    - [ ] On a source you have already recorded, the **skip button is gone**
+          (the `s` key does nothing either); undo is the way to withdraw.
 
 ## Not yet
 

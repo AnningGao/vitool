@@ -105,7 +105,7 @@ def test_bad_assignment_or_store_is_rejected(
         make_project(toml=toml, index=False)
 
 
-@pytest.mark.parametrize("key", ["r", "y", "c", "g", "u", "s", "[", "]", "Enter"])
+@pytest.mark.parametrize("key", ["r", "y", "c", "g", "u", "s", "b", "[", "]", "Enter"])
 def test_a_shortcut_colliding_with_a_plot_key_is_rejected(
     make_project: ProjectFactory, demo_fits: Path, key: str
 ) -> None:
