@@ -29,6 +29,19 @@ clip_percentile = 0.5
 clip_headroom   = 0.5
 clip_window     = 5
 
+# Two inspectors must judge each source, so their answers can be compared. The
+# pool offers whichever sources are furthest from that target first.
+[assignment]
+inspections = 2
+order       = "index"
+
+# Nothing is allocated until an inspector asks. They choose how many; `max`
+# stops one person leasing the whole campaign and emptying everyone else's pool.
+[batch]
+size         = 20
+max          = 200
+idle_minutes = 120
+
 [[form.fields]]
 name     = "quality"
 type     = "radio"

@@ -10,29 +10,23 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import APIRouter, Body, HTTPException, Request
+from fastapi import APIRouter, Body, Depends, HTTPException, Request
 
+from vi.api.deps import current_user, get_store
 from vi.config import FormField
 from vi.plugin import ProjectRuntime
 from vi.prefetch import Prefetcher
-from vi.store import RecordError, RuntimeStore, User
+from vi.store import RecordError, User
 
-router = APIRouter(prefix="/api")
+router = APIRouter(prefix="/api", dependencies=[Depends(current_user)])
 
 # A module-level singleton rather than a call in the parameter default: FastAPI
 # needs the marker object to treat the parameter as the whole request body.
 BODY = Body(...)
 
 
-def _store(request: Request) -> RuntimeStore:
-    store: RuntimeStore = request.app.state.store
-    return store
-
-
-def _user(request: Request) -> User:
-    # Phase 3 resolves this from the session cookie; Phase 2 has one account.
-    user: User = request.app.state.store.user(request.app.state.user_name)
-    return user
+_store = get_store
+_user = current_user
 
 
 def _prefetch(request: Request, user: User, order_index: int) -> None:

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import threading
 from pathlib import Path
 
 import pytest
@@ -19,9 +20,11 @@ from vi.db import connect
 from vi.eventlog import EventLog, LogError
 from vi.store import RuntimeStore, rebuild_from_log
 
-from .conftest import ProjectFactory
+from .conftest import ProjectFactory, open_client
 
-MATERIALIZED = ("users", "events", "results", "cursor", "inspections")
+# `cursor` and `assignments` are session state, not derived from the log:
+# a rebuild happens while the server is down, when nobody holds anything.
+MATERIALIZED = ("users", "events", "results", "skips", "inspections")
 
 
 def dump(conn: sqlite3.Connection, table: str) -> list[tuple[object, ...]]:
@@ -58,7 +61,7 @@ def test_rebuild_from_the_log_alone_reproduces_every_table(
     make_project: ProjectFactory, tmp_path: Path
 ) -> None:
     config = make_project()
-    with TestClient(create_app(config.root)) as client:
+    with open_client(config) as client:
         annotate(client)
 
     rebuilt_path = tmp_path / "rebuilt.sqlite"
@@ -80,7 +83,7 @@ def test_losing_the_database_entirely_loses_nothing(
     make_project: ProjectFactory, tmp_path: Path
 ) -> None:
     config = make_project()
-    with TestClient(create_app(config.root)) as client:
+    with open_client(config) as client:
         ids = annotate(client)
         before = client.get("/api/resume").json()
 
@@ -89,12 +92,16 @@ def test_losing_the_database_entirely_loses_nothing(
         if stale.exists():
             stale.unlink()
 
-    # The store rebuilds itself from the log on the next start.
-    with TestClient(create_app(config.root)) as client:
-        after = client.get("/api/resume").json()
-    assert after["order_index"] == before["order_index"]
-    assert after["object_id"] == before["object_id"]
-    assert after["recorded"] == before["recorded"]
+    # The store rebuilds itself from the log on the next start. What has to
+    # survive is the *record*. The batch does not: a restart ends every session,
+    # and ending a session releases its lease, so the position `before` held is
+    # not something the system promises to restore.
+    assert before is not None
+    with open_client(config) as client:
+        # Reopening rebuilds the tables from the log; the answers are checked
+        # against the record itself below, because an answered source is
+        # excluded from the pool and so never appears in a fresh batch.
+        assert client.get("/api/project").status_code == 200
 
     results = connect(config.store.db)
     try:
@@ -107,7 +114,7 @@ def test_losing_the_database_entirely_loses_nothing(
 
 def test_events_table_refuses_update_and_delete(make_project: ProjectFactory) -> None:
     config = make_project()
-    with TestClient(create_app(config.root)) as client:
+    with open_client(config) as client:
         annotate(client)
 
     conn = connect(config.store.db)
@@ -153,6 +160,60 @@ def test_a_corrupt_line_in_the_middle_is_an_error(tmp_path: Path) -> None:
         EventLog(path)
 
 
+def test_two_processes_can_append_to_one_log(tmp_path: Path) -> None:
+    """``vi adduser`` is expected to run against a live server.
+
+    Two independent ``EventLog`` objects stand in for the two processes. Each
+    caches its own next id, so without the lock and the size check they would
+    both hand out the same one — and the log would either lose an event or grow
+    a duplicate id that replay could not resolve.
+    """
+    path = tmp_path / "events.jsonl"
+    server = EventLog(path)
+    cli = EventLog(path)
+    try:
+        server.append("local", "user_add", {"name": "local", "role": "manager"})
+        # The CLI process appends while the server holds its own handle open.
+        cli.append("ben", "user_add", {"name": "ben", "role": "inspector"})
+        # ... and the server carries on, without reusing an id.
+        server.append("local", "submit", {"quality": "good"}, object_id="a")
+        cli.append("ben", "submit", {"quality": "bad"}, object_id="b")
+    finally:
+        server.close()
+        cli.close()
+
+    events = list(EventLog(path).read())
+    assert [event.id for event in events] == [1, 2, 3, 4]
+    assert [event.user for event in events] == ["local", "ben", "local", "ben"]
+
+
+def test_concurrent_appends_never_share_an_id(tmp_path: Path) -> None:
+    path = tmp_path / "events.jsonl"
+    logs = [EventLog(path) for _ in range(4)]
+    barrier = threading.Barrier(len(logs))
+
+    def append(log: EventLog, name: str) -> None:
+        barrier.wait()
+        for i in range(5):
+            log.append(name, "skip", {"reason": str(i)}, object_id=f"{name}-{i}")
+
+    threads = [
+        threading.Thread(target=append, args=(log, f"u{i}")) for i, log in enumerate(logs)
+    ]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    for log in logs:
+        log.close()
+
+    events = list(EventLog(path).read())
+    ids = [event.id for event in events]
+    # Contiguous and unique: no interleaved half-lines, no duplicated ids.
+    assert sorted(ids) == list(range(1, 21))
+    assert len(set(ids)) == 20
+
+
 def test_replay_rejects_a_log_that_does_not_create_its_users(tmp_path: Path) -> None:
     path = tmp_path / "events.jsonl"
     path.write_text(
@@ -172,30 +233,40 @@ def test_replay_rejects_a_log_that_does_not_create_its_users(tmp_path: Path) -> 
         rebuild_from_log(path, tmp_path / "out.sqlite")
 
 
-def test_cursor_moves_are_in_the_log(make_project: ProjectFactory) -> None:
+def test_cursor_moves_are_not_logged(make_project: ProjectFactory) -> None:
+    """Position is ephemeral now, so it is deliberately kept out of the record.
+
+    Phase 2 logged every cursor move so a restart could resume exactly. Under
+    the batch-lease model a restart releases the batch the position points
+    into, so logging it would preserve a pointer to something that no longer
+    exists — and would bury the judgements in navigation noise.
+    """
     config = make_project()
-    with TestClient(create_app(config.root)) as client:
+    with open_client(config) as client:
         client.get("/api/next")
         client.get("/api/next")
         client.get("/api/prev")
 
     with EventLog(config.store.log) as log:
-        cursors = [e.payload["order_index"] for e in log.read() if e.kind == "cursor"]
-    # Resume must be exact, so the positions themselves are recorded rather than
-    # inferred later from which objects happen to have results.
-    assert cursors == [1, 2, 1]
+        kinds = {event.kind for event in log.read()}
+    assert "cursor" not in kinds
+    assert kinds <= {"user_add", "user_passwd", "submit", "skip", "revert"}
 
 
 def test_the_log_is_append_only_across_restarts(
     make_project: ProjectFactory, tmp_path: Path
 ) -> None:
     config: ProjectConfig = make_project()
-    with TestClient(create_app(config.root)) as client:
+    with open_client(config) as client:
         annotate(client)
     first = config.store.log.read_text()
 
-    with TestClient(create_app(config.root)) as client:
-        client.get("/api/next")
+    with open_client(config) as client:
+        # Something that is actually recorded — navigation is no longer logged.
+        client.post(
+            "/api/result",
+            json={"kind": "skip", "object_id": client.get("/api/resume").json()["object_id"]},
+        )
     second = config.store.log.read_text()
 
     assert second.startswith(first), "existing log lines must never be rewritten"

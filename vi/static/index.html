@@ -241,6 +241,36 @@
   .recorded b { font-weight: 600; }
   .insp { color: var(--muted); font-variant-numeric: tabular-nums; }
   .insp.done { color: #2c7a4b; font-weight: 600; }
+  .batch { color: var(--muted); font-variant-numeric: tabular-nums; }
+  .who { color: var(--muted); }
+  .link { color: var(--accent); text-decoration: none; }
+  .link:hover { text-decoration: underline; }
+
+  /* Shown when a source this inspector previously declined comes back round.
+     Being re-shown something you passed on, with no sign that you had, invites
+     an accidental answer. */
+  .skipped-before {
+    display: none;
+    margin-bottom: 10px;
+    padding: 7px 11px;
+    border-left: 4px solid #a15c00;
+    background: #fdf6ec;
+    border-radius: 3px;
+    font-size: 13px;
+  }
+  .skipped-before.shown { display: block; }
+
+  .batch-done {
+    display: none;
+    margin: 14px 0;
+    padding: 14px 16px;
+    border: 1px solid var(--accent);
+    border-radius: 4px;
+    background: #eef4fb;
+  }
+  .batch-done.shown { display: block; }
+  .batch-done p { margin: 0 0 10px; }
+  .batch-done label { font-weight: 600; }
 </style>
 </head>
 <body>
@@ -252,10 +282,14 @@
   <span class="insp" id="insp"></span>
   <input type="text" id="goto" placeholder="object id" spellcheck="false">
   <span class="spacer"></span>
+  <span class="batch" id="batch-progress"></span>
   <span class="clip-count" id="clip-count"></span>
   <button id="clip" title="Ignore sky-residual spikes when scaling y (c)">clip spikes</button>
   <button id="ylock" title="Lock the y range (y)">y-lock</button>
   <button id="reset" title="Reset zoom (r)">reset zoom</button>
+  <span class="who" id="who"></span>
+  <a class="link" id="admin-link" href="/admin" hidden>admin</a>
+  <button id="logout" title="Sign out; unfinished sources return to the pool">sign out</button>
 </header>
 
 <main>
@@ -270,7 +304,18 @@
   <div id="readout"></div>
   <div id="groups"></div>
 
+  <div id="batch-done" class="batch-done">
+    <p id="batch-done-text"></p>
+    <div class="vi-actions">
+      <label for="next-batch-size">Take another</label>
+      <input type="number" id="next-batch-size" min="1" step="1" class="vi-input">
+      <button id="next-batch" class="primary">take batch</button>
+      <button id="logout-2">sign out instead</button>
+    </div>
+  </div>
+
   <div id="annotate">
+    <div id="skipped-before" class="skipped-before"></div>
     <div id="recorded" class="recorded"></div>
     <div id="form"></div>
     <div class="vi-actions">

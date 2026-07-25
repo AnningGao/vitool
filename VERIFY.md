@@ -5,7 +5,7 @@ parsers, and the readout interpolation:
 
 ```bash
 conda activate vitool
-pytest -q          # 247 tests, JavaScript suites included via node
+pytest -q          # 301 tests, JavaScript suites included via node
 ruff check . && mypy
 ```
 
@@ -153,7 +153,65 @@ this automatically; otherwise `ssh -L 8000:127.0.0.1:8000 you@host`). Open
     - [ ] Every table in `/tmp/check.sqlite` matches the live `vi.sqlite`
           (`users`, `events`, `results`, `cursor`, `inspections`).
 
+## Phase 3 — two inspectors, side by side
+
+Set up two accounts and a manager, then open two browsers (or one plus a private
+window, so the sessions are separate):
+
+```bash
+vi adduser ana --project projects/desi --role inspector
+vi adduser ben --project projects/desi --role inspector
+vi adduser mgr --project projects/desi --role manager
+vi serve --project projects/desi --port 8000
+```
+
+15. **Signing in hands out work.**
+    - [ ] Visiting `/` while signed out redirects to the login form.
+    - [ ] The form pre-fills the batch size from `[batch] size`.
+    - [ ] Signing in as ana with 5 lands on a spectrum; the header shows
+          `batch 0/5` and who you are.
+    - [ ] Asking for more than the pool holds says so plainly rather than
+          looking like the campaign is finished.
+
+16. **The two inspectors do not collide.** Sign in as ben in the other browser.
+    - [ ] His batch shares no source with ana's — compare the object ids.
+    - [ ] Both can record at the same time; neither sees the other's answers.
+    - [ ] The inspection count on the header reflects *everyone's* work, not
+          just yours.
+
+17. **Signing out returns the work.** With ana part-way through, sign her out.
+    - [ ] Ben takes another batch and can now be given the sources she left.
+    - [ ] Ana's recorded answers are still there when she signs back in.
+    - [ ] `Ctrl-C` the server and restart: nobody is holding anything, and the
+          pool is whole again. This is deliberate — see ADR 0004.
+
+18. **Skips come back last, and say so.** Skip a source as ana, then work
+    through everything else available to her and take another batch.
+    - [ ] The skipped source is offered again, only after the rest.
+    - [ ] An amber banner says when she skipped it and why.
+
+19. **The manager's view** — sign in as mgr and open `/admin`.
+    - [ ] Results lists both inspectors' records; the filters work.
+    - [ ] Reverting a row removes the answer; `grep revert var/events.jsonl`
+          shows the manager's name and the inspector's event id, and the
+          original `submit` is still there.
+    - [ ] With `inspections = 2` and the same source judged twice differently,
+          Disagreement shows the field and, for numbers, how far apart.
+    - [ ] Inspectors shows who is signed in and who is holding work.
+    - [ ] `export CSV` downloads the answers with the catalog columns attached.
+    - [ ] Signed in as an inspector, `/admin` says the view is for managers
+          rather than showing an empty page.
+
+20. **`vi adduser` against a live server.** Without stopping it:
+
+    ```bash
+    vi adduser cara --project projects/desi --role inspector
+    ```
+
+    - [ ] Cara can sign in immediately, no restart.
+    - [ ] `vi rebuild --project projects/desi --into /tmp/check.sqlite` still
+          matches the live database, accounts and password hashes included.
+
 ## Not yet
 
-No login, no per-user assignment, no admin view, no export — Phase 3. Everything
-is recorded as the single `local` account.
+No Caddy, systemd or Litestream — Phase 4.

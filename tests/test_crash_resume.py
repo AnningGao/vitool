@@ -1,11 +1,13 @@
-"""The Phase 2 acceptance criterion (``demand.md`` §12).
+"""What survives a crash.
 
-*Kill the server mid-session, restart, and resume at exactly the right object
-with all prior results intact.*
+Phase 2's acceptance was *resume at exactly the right object after a kill*. The
+batch-lease model deliberately supersedes that half of it: a restart ends every
+session, and ending a session releases its lease, so an unfinished batch is
+scattered back to the pool rather than restored. That is the interruption rule
+the tool is built to.
 
-"Kill" here means abandoning the app without its shutdown hook running, so
-nothing gets a chance to flush on the way out — only what was already durable
-survives, which is the point.
+What must still be true — and is what these tests assert — is that **no
+judgement is ever lost**, whatever way the process dies.
 """
 
 from __future__ import annotations
@@ -18,63 +20,57 @@ from vi.app import create_app
 from vi.db import connect
 from vi.store import rebuild_from_log
 
-from .conftest import ProjectFactory
+from .conftest import ProjectFactory, open_client
 
 FORM = {"quality": "good", "z_vi": 2.5}
 
 
-def test_resume_after_an_unclean_shutdown(make_project: ProjectFactory) -> None:
-    config = make_project()
+def recorded_objects(config) -> set[str]:  # type: ignore[no-untyped-def]
+    conn = connect(config.store.db)
+    try:
+        return {row["object_id"] for row in conn.execute("SELECT object_id FROM results")}
+    finally:
+        conn.close()
 
+
+def test_records_survive_an_unclean_shutdown(make_project: ProjectFactory) -> None:
+    config = make_project()
     app = create_app(config.root)
-    with TestClient(app) as client:
-        ids = [o["id"] for o in client.get("/api/objects?offset=0&limit=4").json()["objects"]]
-        client.post("/api/result", json={"kind": "submit", "object_id": ids[0], "form": FORM})
-        client.post("/api/result", json={"kind": "skip", "object_id": ids[1]})
+    with open_client(config) as client:
+        held = client.get("/api/me").json()["batch"]["objects"]
+        client.post("/api/result", json={"kind": "submit", "object_id": held[0], "form": FORM})
+        client.post("/api/result", json={"kind": "skip", "object_id": held[1]})
         client.post(
             "/api/result",
-            json={"kind": "submit", "object_id": ids[2], "form": {"quality": "bad", "z_vi": 1.0}},
+            json={"kind": "submit", "object_id": held[2],
+                  "form": {"quality": "bad", "z_vi": 1.0}},
         )
-        expected = client.get("/api/resume").json()
-    # The TestClient context manager ran the lifespan shutdown; drop every
-    # reference to that process's state without touching the files.
+    # Drop every reference to that process's state without touching the files.
     del app
 
+    assert recorded_objects(config) == {held[0], held[2]}
+
     with TestClient(create_app(config.root)) as client:
-        resumed = client.get("/api/resume").json()
-        assert resumed["order_index"] == expected["order_index"]
-        assert resumed["object_id"] == expected["object_id"]
-
-        back = client.get("/api/goto/0").json()
-        assert back["recorded"]["form"] == FORM
-        assert client.get("/api/goto/2").json()["recorded"]["form"] == {
-            "quality": "bad",
-            "z_vi": 1.0,
-        }
-        assert client.get("/api/goto/1").json()["recorded"] is None
+        # The lease is gone, by design.
+        assert client.get("/api/resume").json()["object_id"] is None
+        # ... and so the sources that were never answered are available again,
+        # while the two that were answered have left the pool for good.
+        client.post("/api/batch", json={"size": 10})
+        offered = set(client.get("/api/me").json()["batch"]["objects"])
+    assert held[1] in offered, "a skipped source comes back"
+    assert not offered & {held[0], held[2]}, "answered sources do not"
 
 
-def test_resume_when_only_the_log_survived(
-    make_project: ProjectFactory, tmp_path: Path
-) -> None:
-    """The database is disposable; the log is not."""
+def test_a_restart_returns_the_whole_batch_to_the_pool(make_project: ProjectFactory) -> None:
     config = make_project()
-    with TestClient(create_app(config.root)) as client:
-        ids = [o["id"] for o in client.get("/api/objects?offset=0&limit=3").json()["objects"]]
-        client.post("/api/result", json={"kind": "submit", "object_id": ids[0], "form": FORM})
-        client.get("/api/next")
-        expected = client.get("/api/resume").json()
-
-    for suffix in ("", "-wal", "-shm"):
-        stale = Path(str(config.store.db) + suffix)
-        if stale.exists():
-            stale.unlink()
+    with open_client(config, size=4) as client:
+        assert client.get("/api/me").json()["batch"]["size"] == 4
 
     with TestClient(create_app(config.root)) as client:
-        resumed = client.get("/api/resume").json()
-    assert resumed["order_index"] == expected["order_index"]
-    assert resumed["object_id"] == expected["object_id"]
-    assert client.get  # the app started at all
+        client.post("/api/batch", json={"size": 10})
+        # All six are free again: nothing is stranded behind a session that no
+        # longer exists.
+        assert client.get("/api/me").json()["batch"]["size"] == 6
 
 
 def test_an_event_written_to_the_log_but_not_the_database_is_recovered(
@@ -92,27 +88,30 @@ def test_an_event_written_to_the_log_but_not_the_database_is_recovered(
     store.close()
     app.state.runtime.close()
 
-    with TestClient(create_app(config.root)) as client:
-        recorded = client.get("/api/goto/0").json()["recorded"]
-    assert recorded is not None, "an event in the log must survive into the tables"
-    assert recorded["form"] == FORM
+    with TestClient(create_app(config.root)):
+        pass
+    assert object_id in recorded_objects(config), "an event in the log reaches the tables"
 
 
-def test_a_rebuilt_database_resumes_identically(
+def test_a_rebuilt_database_holds_the_same_records(
     make_project: ProjectFactory, tmp_path: Path
 ) -> None:
     config = make_project()
-    with TestClient(create_app(config.root)) as client:
-        ids = [o["id"] for o in client.get("/api/objects?offset=0&limit=3").json()["objects"]]
-        client.post("/api/result", json={"kind": "submit", "object_id": ids[0], "form": FORM})
-        client.get("/api/next")
-        expected = client.get("/api/resume").json()
+    with open_client(config) as client:
+        held = client.get("/api/me").json()["batch"]["objects"]
+        client.post("/api/result", json={"kind": "submit", "object_id": held[0], "form": FORM})
 
     rebuilt = tmp_path / "rebuilt.sqlite"
     rebuild_from_log(config.store.log, rebuilt)
     conn = connect(rebuilt)
     try:
-        cursor = conn.execute("SELECT order_index FROM cursor").fetchone()["order_index"]
+        rows = list(conn.execute("SELECT object_id, payload_json FROM results"))
+        # Leases are session state and are not in the log at all, so a rebuild
+        # starts with an empty pool of held work — which is correct, because a
+        # rebuild happens while the server is down.
+        leases = conn.execute("SELECT COUNT(*) AS n FROM assignments").fetchone()["n"]
     finally:
         conn.close()
-    assert cursor == expected["order_index"]
+    assert [row["object_id"] for row in rows] == [held[0]]
+    assert "good" in rows[0]["payload_json"]
+    assert leases == 0

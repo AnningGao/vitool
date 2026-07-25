@@ -17,8 +17,10 @@ from fastapi import FastAPI
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
+from vi.api.admin import router as admin_router
 from vi.api.objects import router as objects_router
 from vi.api.results import router as results_router
+from vi.api.session import router as session_router
 from vi.config import ProjectConfig, load_project
 from vi.plugin import ProjectRuntime
 from vi.prefetch import Prefetcher
@@ -92,7 +94,7 @@ def validate_project(runtime: ProjectRuntime) -> None:
     )
 
 
-def _report_campaign(store: RuntimeStore) -> None:
+def _report_campaign(store: RuntimeStore, auth_required: bool = True) -> None:
     """Log campaign state at startup, including targets that cannot be reached.
 
     An ``inspections`` target above the number of accounts can never complete.
@@ -111,6 +113,11 @@ def _report_campaign(store: RuntimeStore) -> None:
         progress["target"],
         progress["users"],
     )
+    if auth_required and progress["users"] == 0:
+        log.warning(
+            "this project has no accounts: nobody can sign in. "
+            "Create one with `vi adduser <name> --role manager`."
+        )
     if progress["target"] > progress["users"]:
         log.warning(
             "assignment.inspections is %d but the project has %d user(s); "
@@ -120,12 +127,15 @@ def _report_campaign(store: RuntimeStore) -> None:
         )
 
 
-def create_app(project_dir: str | Path) -> FastAPI:
+def create_app(project_dir: str | Path, *, auth_required: bool = False) -> FastAPI:
     """Build the application for one project.
 
     Args:
         project_dir: Directory holding ``project.toml``, ``loader.py`` and
             ``plotter.py``.
+        auth_required: When False every request acts as the implicit ``local``
+            account — the ``vi serve --no-auth`` mode, which the CLI refuses to
+            combine with a non-loopback host.
 
     Returns:
         A configured :class:`fastapi.FastAPI` instance.
@@ -139,7 +149,11 @@ def create_app(project_dir: str | Path) -> FastAPI:
     validate_project(runtime)
 
     store = RuntimeStore(config, runtime.index)
-    _report_campaign(store)
+    if not auth_required:
+        # Only this mode has an implicit account. With auth on, every user is
+        # created deliberately by `vi adduser`.
+        store.ensure_user(LOCAL_USER, role="manager")
+    _report_campaign(store, auth_required)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
@@ -150,14 +164,27 @@ def create_app(project_dir: str | Path) -> FastAPI:
     app = FastAPI(title=f"vitool — {config.name}", lifespan=lifespan)
     app.state.runtime = runtime
     app.state.store = store
-    app.state.user_name = LOCAL_USER
+    app.state.auth_required = auth_required
+    app.state.local_user = LOCAL_USER
     app.state.prefetcher = Prefetcher(runtime, depth=5)
+    app.include_router(session_router)
     app.include_router(objects_router)
     app.include_router(results_router)
+    app.include_router(admin_router)
     app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 
     @app.get("/")
     def index_page() -> FileResponse:
         return FileResponse(STATIC_DIR / "index.html")
+
+    @app.get("/login")
+    def login_page() -> FileResponse:
+        return FileResponse(STATIC_DIR / "login.html")
+
+    @app.get("/admin")
+    def admin_page() -> FileResponse:
+        # Served to anyone; every byte of data it shows comes from the
+        # manager-only API, which is where the check that matters lives.
+        return FileResponse(STATIC_DIR / "admin.html")
 
     return app

@@ -3,14 +3,20 @@
 from __future__ import annotations
 
 import textwrap
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from pathlib import Path
 
 import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
 
+from vi.app import create_app
+from vi.auth import hash_password
 from vi.config import ProjectConfig, load_project
 from vi.demodata import write_demo_fits
-from vi.indexing import build_index
+from vi.indexing import ObjectIndex, build_index
+from vi.store import RuntimeStore
 
 GOOD_LOADER = """
 import numpy as np
@@ -108,6 +114,67 @@ fmt = ".4f"
 """
 
 ProjectFactory = Callable[..., ProjectConfig]
+
+# Nothing is allocated when a project is created or an account is added: work is
+# handed out only when somebody asks for a batch. Tests that want to inspect
+# something therefore have to take one first, exactly as an inspector does.
+WHOLE_CAMPAIGN = 1000
+
+
+@contextmanager
+def open_client(config: ProjectConfig, size: int = WHOLE_CAMPAIGN) -> Iterator[TestClient]:
+    """A signed-out client (``--no-auth``) already holding a batch.
+
+    The default takes the whole campaign, which is what the single-user Phase 2
+    tests assume; pass a smaller size to exercise batch boundaries.
+    """
+    with TestClient(create_app(config.root)) as client:
+        client.post("/api/batch", json={"size": size})
+        yield client
+
+
+@contextmanager
+def signed_in(
+    app: FastAPI, name: str, password: str, size: int = WHOLE_CAMPAIGN
+) -> Iterator[TestClient]:
+    """A client logged in as a real account, holding a batch.
+
+    Deliberately not ``with TestClient(app)``: entering that context runs the
+    application's lifespan, and *leaving* it closes the store. Two inspectors
+    signed in at once — which is the whole point of these tests — would then
+    have the first to finish shut the database under the second. The `app`
+    fixture owns teardown instead.
+    """
+    client = TestClient(app)
+    response = client.post(
+        "/api/login", json={"name": name, "password": password, "batch_size": size}
+    )
+    assert response.status_code == 200, response.text
+    try:
+        yield client
+    finally:
+        # Sign out rather than merely dropping the client: closing a browser
+        # leaves the session (and its lease) alive server-side, which is
+        # realistic but not what a test that has finished with an inspector
+        # means. Leaving leases behind would starve the next inspector.
+        client.post("/api/logout")
+        client.close()
+
+
+def make_users(config: ProjectConfig, *users: tuple[str, str]) -> None:
+    """Create accounts with passwords, the way ``vi adduser`` does.
+
+    Each name doubles as its password, so tests read as ``signed_in(app, "ana",
+    "ana")`` without a table of credentials to keep in step.
+    """
+    index = ObjectIndex(config.index_path)
+    store = RuntimeStore(config, index)
+    try:
+        for name, role in users:
+            store.ensure_user(name, role=role, password_hash=hash_password(name))
+    finally:
+        store.close()
+        index.close()
 
 
 @pytest.fixture(scope="session")

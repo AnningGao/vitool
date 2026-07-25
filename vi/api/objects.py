@@ -11,11 +11,15 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import APIRouter, HTTPException, Query, Request, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 
+from vi.api.deps import current_user
 from vi.plugin import ProjectRuntime
 
-router = APIRouter(prefix="/api")
+# §9: everything but /api/login requires a session. Declaring it on the
+# router means a new endpoint is authenticated by default rather than by
+# whether its author remembered.
+router = APIRouter(prefix="/api", dependencies=[Depends(current_user)])
 
 
 def _runtime(request: Request) -> ProjectRuntime:
@@ -52,8 +56,10 @@ def _form_definition(request: Request) -> list[dict[str, Any]]:
 
 @router.get("/project")
 def get_project(request: Request) -> dict[str, Any]:
-    """Project name, object count, and the (not yet rendered) form definition."""
+    """Project name, object count, the form definition and campaign progress."""
+    user = current_user(request)
     runtime = _runtime(request)
+    runtime_config = request.app.state.store.config
     return {
         "name": runtime.config.name,
         "count": runtime.index.count(),
@@ -61,8 +67,13 @@ def get_project(request: Request) -> dict[str, Any]:
         "form": _form_definition(request),
         "plot_options": _plot_options(request),
         "progress": request.app.state.store.progress(),
-        "user": request.app.state.user_name,
-        "phase": 2,
+        "user": user.name,
+        "role": user.role,
+        "batch_defaults": {
+            "size": runtime_config.batch.size,
+            "max": runtime_config.batch.max,
+        },
+        "phase": 3,
     }
 
 
@@ -72,10 +83,10 @@ def list_objects(
     offset: int = Query(0, ge=0),
     limit: int = Query(200, ge=1, le=2000),
 ) -> dict[str, Any]:
-    """A window of the inspection order, for the object picker.
+    """A window of the whole campaign, for the object picker and admin views.
 
-    Phase 1 navigation is deliberately stateless: order comes from the index and
-    nothing is written. The cursor and per-user assignment arrive in Phase 2.
+    This is the index, not anybody's work list: what an inspector is currently
+    holding comes from /api/resume and the batch endpoints.
     """
     runtime = _runtime(request)
     total = runtime.index.count()

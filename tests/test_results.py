@@ -5,10 +5,9 @@ from __future__ import annotations
 import pytest
 from fastapi.testclient import TestClient
 
-from vi.app import create_app
 from vi.db import connect
 
-from .conftest import GOOD_LOADER, GOOD_PLOTTER, ProjectFactory
+from .conftest import GOOD_LOADER, GOOD_PLOTTER, ProjectFactory, open_client
 
 GOOD_FORM = {"quality": "good", "z_vi": 2.5}
 
@@ -16,8 +15,7 @@ GOOD_FORM = {"quality": "good", "z_vi": 2.5}
 @pytest.fixture
 def client(make_project: ProjectFactory) -> TestClient:
     config = make_project()
-    app = create_app(config.root)
-    with TestClient(app) as test_client:
+    with open_client(config) as test_client:
         test_client.config = config  # type: ignore[attr-defined]
         yield test_client
 
@@ -131,7 +129,7 @@ def test_an_object_that_fails_to_render_cannot_be_annotated(
         '        raise RuntimeError("boom")',
     )
     config = make_project(loader=GOOD_LOADER, plotter=plotter)
-    with TestClient(create_app(config.root)) as client:
+    with open_client(config) as client:
         broken = client.get("/api/goto/1").json()
         assert client.get(f"/api/object/{broken['object_id']}").json()["error"]
 

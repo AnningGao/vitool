@@ -4,11 +4,11 @@ A general-purpose tool for collaborative visual inspection of one-dimensional
 astronomical spectra. Several inspectors work through the same dataset from
 their own browsers; every judgement is attributable, resumable and auditable.
 
-**Status: Phase 2 of four.** You can index a set of spectra, serve them, inspect
-them, and record a judgement for each — with a resumable cursor, an append-only
-event log, and undo. Multiple users, logins and the admin view are Phase 3. See
-[Build phases](#build-phases) and [demand.md](demand.md), the authoritative
-specification.
+**Status: Phase 3 of four.** A working multi-inspector tool: accounts and
+logins, work handed out in batches on request, an append-only event log, undo,
+and a manager's view with revert and export. Only deployment (Caddy, systemd,
+Litestream) is left. See [Build phases](#build-phases) and
+[demand.md](demand.md), the authoritative specification.
 
 ---
 
@@ -20,13 +20,18 @@ pip install -e ".[dev]"
 
 vi demo-data --out projects/example/var/demo.fits --n 50
 vi index --project projects/example
+vi adduser you --project projects/example --role manager
 vi serve --project projects/example --port 8000
 ```
 
-Open <http://127.0.0.1:8000>. Drag the red Ly-α line and watch the readouts;
-drag anywhere else to zoom in wavelength; answer the form and press `Enter` to
-record it and move on. Close the browser and come back — you resume where you
-left off.
+Open <http://127.0.0.1:8000>, sign in, and say how many sources you want this
+session. Drag the red Ly-α line and watch the readouts; drag anywhere else to
+zoom; answer the form and press `Enter` to record it and move on.
+
+Working alone on your own machine, `vi serve --no-auth` skips the login and acts
+as a built-in `local` account. It refuses to listen on anything but a loopback
+address, because without a password on the door that would hand the whole record
+to anyone who found the port.
 
 Working over SSH (an HPC login node, a VPS): keep `--host 127.0.0.1` and forward
 the port — VS Code does this automatically, otherwise
@@ -259,23 +264,84 @@ not the whole judgement. Undo does not move the cursor.
 **Skip** (`s`) moves on without recording. A skip is explicitly not a judgement
 and does not count towards an object's inspections.
 
-### Assignment and progress
+### Accounts
+
+Accounts are created at a shell prompt, never in the browser: there is no
+self-registration, and no way to become a manager except by an administrator
+saying so.
+
+```bash
+vi adduser ana --project P --role inspector   # prompts for a password
+vi adduser mgr --project P --role manager
+vi passwd ana --project P
+vi users --project P
+```
+
+An **inspector** works through batches. A **manager** does that too, and can
+additionally see everyone's records, compare them, revert any of them, and
+export. `vi adduser` is safe to run against a running server: nothing is
+allocated at account creation, so the new inspector simply starts appearing in
+the pool, with no restart.
+
+### How work is handed out
+
+Nothing is allocated when a project is created or when an account is added. A
+logged-in inspector asks for a **batch** of however many sources they intend to
+do, works through it, and chooses whether to take another.
 
 ```toml
 [assignment]
-inspections = 1        # how many *distinct* inspectors must judge each object
-order       = "index"  # campaign order (an id_list is usually rank-ordered)
-# order     = "shuffle"  # stable per-user hash; decorrelates fatigue from rank
+inspections = 2        # how many *distinct* inspectors must judge each source
+order       = "index"  # tie-break: campaign order (an id_list is usually ranked)
+# order     = "shuffle"  # or a stable per-user hash, decorrelating fatigue from rank
+
+[batch]
+size         = 20      # pre-filled in the inspector's batch box
+max          = 200     # most one lease may hold
+idle_minutes = 120     # a session quiet this long loses its batch
 ```
 
-`inspections = 3` means three different people must judge every object; the
-header shows `2 / 3 inspected` for the object in front of you and
-`/api/project` reports campaign totals. If the project has fewer accounts than
-the target, no object can reach it — `vi serve` says so at startup rather than
-leaving you to infer it from a counter that never moves.
+A source is offered to an inspector when it has not reached `inspections`,
+nobody else holds it, and they have not already judged it. Among those, the
+order is: **sources they have not skipped**, then **fewest inspections so far**
+(so a source at 0 outranks one at 1 and the campaign fills in evenly), then
+campaign rank.
 
-Assignment is *derived*, never recorded: re-index a campaign with more objects
-and the work lists extend to cover them, without touching any existing result.
+A skipped source is deprioritised, not excluded — it comes back once everything
+else available to that inspector is exhausted, and the page says so when it
+does. That way a source several people skip cannot quietly vanish below its
+target; the admin view lists repeatedly-skipped sources instead.
+
+**Any session ending returns the unfinished batch to the pool** — signing out,
+expiry, the idle timeout, or a server restart. So the pool is always an honest
+picture of what needs doing, and nothing is stranded behind somebody who closed
+their laptop. The cost is that an interrupted batch is not restored; you sign in
+and take a fresh one. Recorded answers are of course untouched.
+
+See [docs/adr/0004-batch-lease-allocation.md](docs/adr/0004-batch-lease-allocation.md).
+
+### The manager's view
+
+`/admin`, for manager accounts only:
+
+* **Results** — every judgement, filterable by inspector and by source, each
+  revertable. A manager's revert appends a `revert` naming them, and restores
+  the inspector's previous answer; nothing is deleted.
+* **Disagreement** — sources judged more than once where the answers differ,
+  with the gap shown for numeric fields. This is the reason to set
+  `inspections` above 1 at all: the counts tell you two people looked, only a
+  comparison tells you whether they saw the same thing. Sources repeatedly
+  skipped by *different* people are listed alongside — usually a property of the
+  source rather than of the inspectors.
+* **Inspectors** — who has recorded what, who is signed in, who is holding work.
+
+```bash
+vi export --project P --out results.csv     # or /api/admin/export?format=csv
+```
+
+The export carries the catalog columns (`Z`, `SNR`, …) alongside the answers,
+because an export nobody can join back to the survey is an export nobody can
+analyse. Parquet is offered when `pyarrow` happens to be installed.
 
 ### Durability
 
@@ -365,11 +431,13 @@ outright fails immediately and loudly.
 | Command | Purpose |
 |---|---|
 | `vi index --project P` | Scan the project's FITS files into `index.sqlite`. |
-| `vi serve --project P` | Run the inspection server. |
+| `vi serve --project P` | Run the inspection server (`--no-auth` for local solo work). |
+| `vi adduser N --project P` | Create an account; `--role inspector\|manager`. |
+| `vi passwd N --project P` | Change an account's password. |
+| `vi users --project P` | List accounts and what they have done. |
+| `vi export --project P --out F` | Write every result to CSV. |
 | `vi rebuild --project P` | Rebuild `vi.sqlite` from `events.jsonl` alone. |
 | `vi demo-data --out F` | Write synthetic spectra to try the tool with. |
-
-`vi adduser` and `vi export` arrive with Phase 3.
 
 ---
 
@@ -395,7 +463,7 @@ outright fails immediately and loudly.
 ## Development
 
 ```bash
-pytest              # 247 tests, including the JavaScript suites via node
+pytest              # 301 tests, including the JavaScript suites via node
 ruff check . && mypy
 node tests/js/test_expr.mjs     # or run the JS suites directly
 node tests/js/test_plot.mjs
@@ -419,13 +487,14 @@ reload.
 | Phase | Contents | Status |
 |---|---|---|
 | 1 | Index, serve, plot, zoom, draggable lines and redshift-locked line groups with live readouts | **done** |
-| 2 | Annotation form, keyboard shortcuts, append-only event log, `vi rebuild`, cursor and resume, undo, prefetch | **done** |
-| 3 | Multiple users, argon2 and session cookies, per-user assignment, admin view, revert, export | not started |
+| 2 | Annotation form, keyboard shortcuts, append-only event log, `vi rebuild`, cursor, undo, prefetch | **done** |
+| 3 | Accounts, argon2 and session cookies, batch allocation, admin view, revert, export | **done** |
 | 4 | Caddy, systemd, Litestream, VPS setup notes | not started |
 
-Phase 2 has one implicit account, `local`. Real accounts, logins and the admin
-view arrive in Phase 3 without a schema change — the `users` and `assignments`
-tables and the `user_add` event exist from the first line written.
+Phase 3 changed how work is allocated, replacing Phase 2's static deal. One
+Phase 2 promise is deliberately gone with it: a restart no longer resumes at
+exactly the object you were on, because a restart releases leases. Your answers
+survive; the unfinished batch does not.
 
 See [VERIFY.md](VERIFY.md) for the manual acceptance pass,
 [CONTEXT.md](CONTEXT.md) for the project's vocabulary, and

@@ -7,12 +7,11 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from vi.app import create_app
 from vi.db import connect
 from vi.eventlog import EventLog
 from vi.store import rebuild_from_log
 
-from .conftest import ProjectFactory
+from .conftest import ProjectFactory, open_client
 
 FORM = {"quality": "good", "z_vi": 2.5}
 
@@ -20,7 +19,7 @@ FORM = {"quality": "good", "z_vi": 2.5}
 @pytest.fixture
 def client(make_project: ProjectFactory) -> TestClient:
     config = make_project()
-    with TestClient(create_app(config.root)) as test_client:
+    with open_client(config) as test_client:
         test_client.config = config  # type: ignore[attr-defined]
         yield test_client
 

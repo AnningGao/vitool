@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>vitool — admin</title>
+<style>
+  :root { --fg:#1b1b1b; --muted:#6b6b6b; --line:#d8d8d8; --panel:#f6f6f4; --accent:#1f5fa9; }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font: 14px/1.45 -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    color: var(--fg);
+  }
+  header {
+    display: flex; align-items: center; gap: 14px;
+    padding: 10px 16px; border-bottom: 1px solid var(--line); background: var(--panel);
+  }
+  header .title { font-weight: 600; }
+  header .spacer { flex: 1; }
+  a { color: var(--accent); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  nav { display: flex; gap: 6px; padding: 12px 16px 0; }
+  nav button {
+    font: inherit; padding: 6px 14px; border: 1px solid var(--line);
+    border-bottom: none; border-radius: 4px 4px 0 0; background: #fff; cursor: pointer;
+  }
+  nav button.active { background: var(--panel); border-color: var(--accent); color: var(--accent); }
+  main { padding: 0 16px 30px; }
+  section { display: none; padding-top: 14px; border-top: 1px solid var(--line); }
+  section.active { display: block; }
+
+  table { border-collapse: collapse; width: 100%; font-size: 13px; }
+  th, td { text-align: left; padding: 6px 10px; border-bottom: 1px solid var(--line); }
+  th { color: var(--muted); font-weight: 600; }
+  td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+  tbody tr:hover { background: var(--panel); }
+  code { font-family: ui-monospace, Menlo, Consolas, monospace; }
+
+  .controls { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; flex-wrap: wrap; }
+  .controls input, .controls select {
+    font: inherit; padding: 4px 8px; border: 1px solid var(--line); border-radius: 4px;
+  }
+  button.act { font: inherit; padding: 3px 10px; border: 1px solid var(--line); border-radius: 4px; background: #fff; cursor: pointer; }
+  button.act:hover { border-color: #c33; color: #c33; }
+  .muted { color: var(--muted); }
+  .summary { margin-bottom: 12px; }
+  .spread { color: #a15c00; font-variant-numeric: tabular-nums; }
+  .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: #ccc; }
+  .dot.on { background: #2c7a4b; }
+  .empty { color: var(--muted); padding: 18px 0; }
+  .denied { padding: 30px 16px; }
+</style>
+</head>
+<body>
+<header>
+  <span class="title" id="project">vitool — admin</span>
+  <span class="spacer"></span>
+  <span class="muted" id="who"></span>
+  <a href="/">back to inspection</a>
+  <a id="export-csv" href="/api/admin/export?format=csv">export CSV</a>
+</header>
+
+<nav>
+  <button data-view="results" class="active">Results</button>
+  <button data-view="agreement">Disagreement</button>
+  <button data-view="inspectors">Inspectors</button>
+</nav>
+
+<main>
+  <div id="denied" class="denied" hidden></div>
+
+  <section id="view-results" class="active">
+    <div class="controls">
+      <label for="filter-user">Inspector</label>
+      <select id="filter-user"><option value="">everyone</option></select>
+      <label for="filter-object">Source</label>
+      <input type="text" id="filter-object" placeholder="object id" spellcheck="false">
+      <span class="muted" id="results-count"></span>
+    </div>
+    <div id="results-table"></div>
+  </section>
+
+  <section id="view-agreement">
+    <p class="summary" id="agreement-summary"></p>
+    <div id="agreement-table"></div>
+    <h3>Repeatedly skipped</h3>
+    <p class="muted">Sources several different inspectors passed on — usually a
+      property of the source rather than of the inspectors.</p>
+    <div id="skipped-table"></div>
+  </section>
+
+  <section id="view-inspectors">
+    <div id="inspectors-table"></div>
+  </section>
+</main>
+
+<script type="module" src="/static/admin.js"></script>
+</body>
+</html>

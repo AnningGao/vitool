@@ -13,15 +13,13 @@ import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 
-from vi.app import create_app
-
-from .conftest import ProjectFactory
+from .conftest import ProjectFactory, open_client
 
 
 @pytest.fixture
 def client(make_project: ProjectFactory) -> TestClient:
     config = make_project()
-    with TestClient(create_app(config.root)) as test_client:
+    with open_client(config) as test_client:
         yield test_client
 
 
@@ -29,7 +27,7 @@ def test_project_endpoint_describes_the_campaign(client: TestClient) -> None:
     body = client.get("/api/project").json()
     assert body["name"] == "t"
     assert body["count"] == 6
-    assert body["phase"] == 2
+    assert body["phase"] == 3
     assert body["user"] == "local"
     assert body["progress"]["objects"] == 6
     assert [f["name"] for f in body["form"]] == ["quality", "z_vi"]

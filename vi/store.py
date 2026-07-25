@@ -20,10 +20,10 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from vi import assign
+from vi import assign, batch
 from vi.config import ProjectConfig
 from vi.db import open_runtime
-from vi.eventlog import EventLog, LogError, replay
+from vi.eventlog import EventLog, LogError, record_skip, replay
 from vi.indexing import ObjectIndex
 
 __all__ = [
@@ -70,12 +70,13 @@ class RuntimeStore:
         self.config = config
         self.index = index
         self.log = EventLog(config.store.log)
-        self.conn = open_runtime(config.store.db)
+        self.conn = open_runtime(config.store.db, config.index_path)
         self._lock = threading.Lock()
 
         self._recover()
-        self.ensure_user(LOCAL_USER, role="manager")
-        assign.ensure_assignments(self.conn, index, config)
+        # A restart ends every session, and ending a session releases its lease.
+        # Nothing is dealt here: the pool hands work out only when asked.
+        batch.release_all(self.conn)
 
     # -- startup ----------------------------------------------------------
 
@@ -147,6 +148,38 @@ class RuntimeStore:
             self.conn.commit()
         return self.user(name)
 
+    def set_password(self, name: str, password_hash: str) -> None:
+        """Change an account's password, logging the new hash.
+
+        The hash is in the log because ``vi rebuild`` reconstructs `users` from
+        it; without this event a rebuild would restore the *previous* password.
+        """
+        user = self.user(name)
+        with self._lock:
+            self._append(user.name, user.id, "user_passwd", {"password_hash": password_hash})
+            self.conn.execute(
+                "UPDATE users SET password_hash = ? WHERE id = ?", (password_hash, user.id)
+            )
+            self.conn.commit()
+
+    def users(self) -> list[User]:
+        return [
+            User(id=int(r["id"]), name=str(r["name"]), role=str(r["role"]))
+            for r in self.conn.execute("SELECT * FROM users ORDER BY id")
+        ]
+
+    def user_by_id(self, user_id: int) -> User:
+        row = self.conn.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
+        if row is None:
+            raise RecordError(f"no such user id {user_id}")
+        return User(id=int(row["id"]), name=str(row["name"]), role=str(row["role"]))
+
+    def password_hash(self, name: str) -> str:
+        row = self.conn.execute(
+            "SELECT password_hash FROM users WHERE name = ?", (name,)
+        ).fetchone()
+        return str(row["password_hash"]) if row else ""
+
     def user(self, name: str) -> User:
         row = self.conn.execute("SELECT * FROM users WHERE name = ?", (name,)).fetchone()
         if row is None:
@@ -170,8 +203,33 @@ class RuntimeStore:
             payload=json.loads(row["payload_json"]),
         )
 
+    def skipped_before(self, user: User, object_id: str) -> dict[str, Any] | None:
+        """When and why this inspector last declined this source, if they did.
+
+        A skipped source is deprioritised rather than excluded, so it can come
+        back round once everything else available to them is exhausted. When it
+        does, they are told — being shown something you deliberately passed on,
+        with no indication that you had, invites an accidental answer.
+        """
+        row = self.conn.execute(
+            "SELECT n, last_ts FROM skips WHERE user_id = ? AND object_id = ?",
+            (user.id, object_id),
+        ).fetchone()
+        if row is None:
+            return None
+        reason = self.conn.execute(
+            "SELECT payload_json FROM events "
+            "WHERE user_id = ? AND object_id = ? AND kind = 'skip' ORDER BY id DESC LIMIT 1",
+            (user.id, object_id),
+        ).fetchone()
+        return {
+            "n": int(row["n"]),
+            "ts": str(row["last_ts"]),
+            "reason": json.loads(reason["payload_json"]).get("reason", "") if reason else "",
+        }
+
     def position(self, user: User, order_index: int) -> dict[str, Any]:
-        """Everything the client needs to describe a place in the work list."""
+        """Everything the client needs to describe a place in the current batch."""
         total = assign.assignment_size(self.conn, user.id)
         object_id = assign.object_at(self.conn, user.id, order_index)
         record = self.result(user, object_id) if object_id else None
@@ -184,10 +242,13 @@ class RuntimeStore:
             "recorded": None
             if record is None
             else {"ts": record.ts, "event_id": record.event_id, "form": record.payload},
+            "skipped_before": self.skipped_before(user, object_id) if object_id else None,
             "inspections": {
                 "done": assign.inspections_done(self.conn, object_id) if object_id else 0,
                 "target": self.config.assignment.inspections,
             },
+            "batch": batch.batch_progress(self.conn, user.id),
+            "pool": batch.pool_size(self.conn, user.id, self.config),
         }
 
     def progress(self) -> dict[str, Any]:
@@ -196,29 +257,18 @@ class RuntimeStore:
     # -- writing ----------------------------------------------------------
 
     def record_cursor(self, user: User, order_index: int) -> int:
-        """Move the cursor, clamped to the user's list, and log the move.
+        """Move the cursor within the current batch.
 
-        Logged so that ``vi rebuild`` restores the exact resume position. A
-        cursor derived instead from "first object without a result" would send
-        an inspector back to the wrong place whenever they had navigated
-        backwards to re-examine something.
+        Deliberately *not* logged. Phase 2 logged cursor moves so a restart
+        could resume exactly; a restart now releases the batch the position
+        refers to, so logging it would preserve a pointer into something that no
+        longer exists. The table alone is enough to survive a browser reload,
+        which is the only interruption the position outlives.
         """
         position = assign.clamp_cursor(self.conn, user.id, order_index)
-        if position == assign.get_cursor(self.conn, user.id) and self._cursor_exists(user):
-            return position
-        with self._lock:
-            self._append(user.name, user.id, "cursor", {"order_index": position})
-            assign.set_cursor(self.conn, user.id, position)
-            self.conn.commit()
+        assign.set_cursor(self.conn, user.id, position)
+        self.conn.commit()
         return position
-
-    def _cursor_exists(self, user: User) -> bool:
-        return (
-            self.conn.execute(
-                "SELECT 1 FROM cursor WHERE user_id = ?", (user.id,)
-            ).fetchone()
-            is not None
-        )
 
     def cursor(self, user: User) -> int:
         return assign.clamp_cursor(self.conn, user.id, assign.get_cursor(self.conn, user.id))
@@ -256,6 +306,30 @@ class RuntimeStore:
             event_id = self._append(
                 user.name, user.id, "skip", {"reason": reason}, object_id=object_id
             )
+            row = self.conn.execute("SELECT ts FROM events WHERE id = ?", (event_id,)).fetchone()
+            record_skip(self.conn, user.id, object_id, str(row["ts"]))
+            self.conn.commit()
+        return event_id
+
+    def record_revert_for(self, actor: User, owner: User, object_id: str) -> int:
+        """Withdraw ``owner``'s record, on ``actor``'s authority.
+
+        The appended event names the *actor*, so the log answers "who undid
+        this"; replay restores the *owner's* previous answer, because the
+        judgement being withdrawn was always theirs. A manager reverting an
+        inspector's record therefore needs no special case in the durability
+        rules — only this entry point.
+        """
+        record = self.result(owner, object_id)
+        if record is None:
+            raise RecordError(f"nothing recorded by {owner.name} for object {object_id} to undo")
+        with self._lock:
+            event_id = self._append(
+                actor.name, actor.id, "revert", {"event_id": record.event_id},
+                object_id=object_id,
+            )
+            self._restore_previous(owner, object_id, record.event_id)
+            self._recount(object_id)
             self.conn.commit()
         return event_id
 

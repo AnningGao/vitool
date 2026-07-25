@@ -22,6 +22,8 @@ from vi.exprcheck import ExprError, validate_fmt
 __all__ = [
     "RESERVED_KEYS",
     "AssignmentConfig",
+    "AuthConfig",
+    "BatchConfig",
     "ConfigError",
     "DataConfig",
     "FormField",
@@ -105,14 +107,50 @@ class AssignmentConfig:
             higher values buy inter-inspector agreement at proportional cost.
             If the project has fewer inspectors than this, the campaign cannot
             complete and the per-object counts say so.
-        order: ``index`` keeps the campaign order — for an ``id_list`` project
-            that is the list's order, e.g. anomaly rank, which is usually
-            deliberate. ``shuffle`` gives each user a stable pseudo-random
-            order instead, decorrelating fatigue from rank.
+        order: How the pool breaks ties once inspection deficit and skip
+            history have been applied. ``index`` keeps the campaign order — for
+            an ``id_list`` project that is the list's order, e.g. anomaly rank,
+            which is usually deliberate. ``shuffle`` uses a stable per-user
+            hash instead, decorrelating fatigue from rank.
     """
 
     inspections: int = 1
     order: str = "index"
+
+
+@dataclass(frozen=True)
+class BatchConfig:
+    """How much work an inspector leases at a time.
+
+    Nothing is allocated when a project is created or an account is added. An
+    inspector asks for a batch, works through it, and decides whether to take
+    another; whatever is left when their session ends returns to the pool.
+
+    Attributes:
+        size: Pre-filled in the inspector's batch box.
+        max: The most one lease may hold. A lease hides those sources from
+            everyone else until it ends, so without a bound one inspector can
+            take the whole campaign and leave the others with an empty pool.
+        idle_minutes: How long a session may go untouched before it is treated
+            as ended and its lease released. Sources must never be stuck behind
+            somebody who closed their laptop.
+    """
+
+    size: int = 20
+    max: int = 200
+    idle_minutes: int = 120
+
+
+@dataclass(frozen=True)
+class AuthConfig:
+    """Session policy.
+
+    Attributes:
+        session_days: How long a session lasts before it must be renewed by
+            logging in again.
+    """
+
+    session_days: int = 7
 
 
 @dataclass(frozen=True)
@@ -165,7 +203,10 @@ class ProjectConfig:
         root: The project directory.
         data: Data location and indexing rules.
         plot: y-axis scaling policy.
-        assignment: Who inspects what, and in what order.
+        assignment: How many inspections each object needs, and in what order
+            the pool offers them.
+        batch: How much work an inspector leases at a time.
+        auth: Session policy.
         store: Where the annotation record lives.
         form: Annotation form definition.
         index_path: Where ``vi index`` writes ``index.sqlite``.
@@ -176,6 +217,8 @@ class ProjectConfig:
     data: DataConfig
     plot: PlotConfig
     assignment: AssignmentConfig
+    batch: BatchConfig
+    auth: AuthConfig
     store: StoreConfig
     form: tuple[FormField, ...]
     index_path: Path
@@ -298,6 +341,35 @@ def _parse_assignment(table: dict[str, Any]) -> AssignmentConfig:
     return AssignmentConfig(inspections=inspections, order=order)
 
 
+def _parse_batch(table: dict[str, Any]) -> BatchConfig:
+    _require_keys(
+        table,
+        allowed={"size", "max", "idle_minutes"},
+        required=set(),
+        where="[batch]",
+    )
+
+    def positive(key: str, default: int) -> int:
+        value = table.get(key, default)
+        if not isinstance(value, int) or isinstance(value, bool) or value < 1:
+            raise ConfigError(f"[batch] {key} must be a positive integer, got {value!r}")
+        return value
+
+    size = positive("size", 20)
+    maximum = positive("max", 200)
+    if size > maximum:
+        raise ConfigError(f"[batch] size {size} exceeds max {maximum}")
+    return BatchConfig(size=size, max=maximum, idle_minutes=positive("idle_minutes", 120))
+
+
+def _parse_auth(table: dict[str, Any]) -> AuthConfig:
+    _require_keys(table, allowed={"session_days"}, required=set(), where="[auth]")
+    days = table.get("session_days", 7)
+    if not isinstance(days, int) or isinstance(days, bool) or days < 1:
+        raise ConfigError(f"[auth] session_days must be a positive integer, got {days!r}")
+    return AuthConfig(session_days=days)
+
+
 def _parse_store(table: dict[str, Any], root: Path) -> StoreConfig:
     _require_keys(table, allowed={"db", "log"}, required=set(), where="[store]")
     return StoreConfig(
@@ -403,13 +475,15 @@ def load_project(project_dir: str | Path) -> ProjectConfig:
 
     _require_keys(
         raw,
-        allowed={"name", "data", "index", "plot", "assignment", "store", "form"},
+        allowed={"name", "data", "index", "plot", "assignment", "batch", "auth", "store", "form"},
         required={"name", "data"},
         where=str(toml_path),
     )
     data = _parse_data(raw["data"], root)
     plot = _parse_plot(raw.get("plot", {}))
     assignment = _parse_assignment(raw.get("assignment", {}))
+    batch = _parse_batch(raw.get("batch", {}))
+    auth = _parse_auth(raw.get("auth", {}))
     store = _parse_store(raw.get("store", {}), root)
 
     index_table = raw.get("index", {})
@@ -426,6 +500,8 @@ def load_project(project_dir: str | Path) -> ProjectConfig:
         data=data,
         plot=plot,
         assignment=assignment,
+        batch=batch,
+        auth=auth,
         store=store,
         form=form,
         index_path=index_path,

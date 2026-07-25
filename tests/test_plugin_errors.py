@@ -8,12 +8,11 @@ never the server, and (from Phase 2) never their place in the queue.
 from __future__ import annotations
 
 import pytest
-from fastapi.testclient import TestClient
 
 from vi.app import StartupError, create_app
 from vi.plugin import PluginError, ProjectRuntime
 
-from .conftest import GOOD_LOADER, GOOD_PLOTTER, ProjectFactory
+from .conftest import GOOD_LOADER, GOOD_PLOTTER, ProjectFactory, open_client
 
 RAISING_LOADER = """
 def load(object_id, ctx):
@@ -97,7 +96,7 @@ def test_a_plugin_that_fails_to_import_is_named(make_project: ProjectFactory) ->
 
 def test_one_bad_object_does_not_stop_the_others(make_project: ProjectFactory) -> None:
     config = make_project(plotter=LATE_FAILURE_PLOTTER)
-    with TestClient(create_app(config.root)) as client:
+    with open_client(config) as client:
         page = client.get("/api/objects?offset=0&limit=100").json()
         ids = [o["id"] for o in page["objects"]]
 

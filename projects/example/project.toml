@@ -22,6 +22,12 @@ path = "var/index.sqlite"
 inspections = 1
 order       = "index"
 
+# Work is leased in batches on request; nothing is dealt in advance.
+[batch]
+size         = 20
+max          = 200
+idle_minutes = 120
+
 # Where the record lives. events.jsonl is the record — back that up; vi.sqlite is
 # rebuilt from it by `vi rebuild`.
 [store]

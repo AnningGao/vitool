@@ -19,8 +19,17 @@ vocabulary stays stable as the phases land.
   offline, entirely derived, and disposable: it can always be rebuilt from the
   source files.
 - **Campaign** — the set of objects a project covers, and the order they are
-  worked through in. Narrowing a large survey to a campaign is what an
-  **id list** does, and the order of that list is the inspection order.
+  offered in. Narrowing a large survey to a campaign is what an **id list**
+  does, and the order of that list is the campaign's own ranking.
+- **Pool** — the sources currently available to a given inspector: not yet at
+  their inspection target, not held by anyone else, and not already judged by
+  that inspector. The pool is a view, not a list somebody maintains.
+- **Batch** — the sources an inspector asks for and is handed at one time. They
+  choose how many. Nothing is allocated before they ask.
+- **Lease** — an inspector's hold on the sources in their batch. It makes them
+  invisible to everyone else, and it ends when their session does — by signing
+  out, expiry, an idle timeout, or a server restart. Whatever is unfinished
+  returns to the pool.
 
 ## The plugin contract
 
@@ -68,13 +77,17 @@ vocabulary stays stable as the phases land.
 ## The record (Phases 2 and 3)
 
 - **Inspector** — a person who judges objects. **Manager** — a person who may
-  additionally see and revert everyone's records.
-- **Assignment** — which objects a given inspector is to work through, and in
-  what order. Deterministic: the same inspector always sees the same sequence.
-- **Cursor** — an inspector's position in their assignment; what "resume"
-  restores.
-- **Event** — one appended, immutable fact: an account created, a cursor moved, a
-  judgement submitted, an object skipped, a record reverted. The events are the
+  additionally see, compare, revert and export everyone's records. Both work
+  through batches; the role only widens what else they may do.
+- **Disagreement** — two or more inspectors answering the same source
+  differently. The reason for setting the inspection target above one: the
+  counts say the work happened, only a comparison says whether it agreed.
+- **Cursor** — an inspector's position within the batch they are holding.
+  Ephemeral, like the lease: it survives a browser reload, not the session.
+- **Event** — one appended, immutable fact: an account created or its password
+  changed, a judgement submitted, an object skipped, a record reverted. Position
+  is not among them: it is ephemeral, so recording it would preserve a pointer
+  to a batch that no longer exists. The events are the
   only source of truth. Nothing is ever updated or deleted; a correction is a new
   event referring to an earlier one.
 - **Judgement** — an inspector's recorded answer for one object: the values of

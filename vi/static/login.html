@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>vitool — sign in</title>
+<style>
+  :root { --fg:#1b1b1b; --muted:#6b6b6b; --line:#d8d8d8; --panel:#f6f6f4; --accent:#1f5fa9; }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; min-height: 100vh;
+    display: flex; align-items: center; justify-content: center;
+    font: 14px/1.45 -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    color: var(--fg); background: var(--panel);
+  }
+  form {
+    width: 340px; padding: 26px 28px; background: #fff;
+    border: 1px solid var(--line); border-radius: 6px;
+  }
+  h1 { margin: 0 0 4px; font-size: 19px; }
+  .sub { color: var(--muted); margin: 0 0 20px; font-size: 13px; }
+  label { display: block; margin-bottom: 5px; font-weight: 600; }
+  input {
+    font: inherit; width: 100%; padding: 7px 9px; margin-bottom: 15px;
+    border: 1px solid var(--line); border-radius: 4px;
+  }
+  input:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
+  .hint { color: var(--muted); font-size: 12px; margin: -11px 0 15px; }
+  button {
+    font: inherit; width: 100%; padding: 8px; border: 1px solid var(--accent);
+    border-radius: 4px; background: var(--accent); color: #fff; cursor: pointer;
+  }
+  button:hover:not(:disabled) { background: #17497f; }
+  button:disabled { opacity: 0.5; cursor: default; }
+  .error {
+    display: none; margin-bottom: 15px; padding: 8px 11px; font-size: 13px;
+    border-left: 4px solid #c33; background: #fdf3f3; border-radius: 3px;
+  }
+  .error.shown { display: block; }
+</style>
+</head>
+<body>
+<form id="login" autocomplete="on">
+  <h1>vitool</h1>
+  <p class="sub" id="project">Sign in to inspect.</p>
+
+  <div class="error" id="error"></div>
+
+  <label for="name">Username</label>
+  <input type="text" id="name" name="username" autocomplete="username" autofocus spellcheck="false">
+
+  <label for="password">Password</label>
+  <input type="password" id="password" name="password" autocomplete="current-password">
+
+  <label for="batch">Sources this session</label>
+  <input type="number" id="batch" min="1" step="1">
+  <p class="hint" id="batch-hint">How many to take now. You can take more later.</p>
+
+  <button type="submit" id="submit">Sign in</button>
+</form>
+
+<script type="module" src="/static/login.js"></script>
+</body>
+</html>

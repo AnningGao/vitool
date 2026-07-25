@@ -26,6 +26,13 @@ async function request(url, options) {
     headers: { accept: 'application/json', 'content-type': 'application/json' },
     ...options,
   });
+  if (response.status === 401) {
+    // The session ended — expired, swept as idle, or the server restarted.
+    // Whatever the cause, the batch has gone back to the pool and the only
+    // sensible next step is to sign in and take a new one.
+    window.location.href = '/login';
+    throw new Error('signed out');
+  }
   const body = response.status === 204 ? null : await response.json().catch(() => null);
   if (!response.ok) {
     const error = new Error(
@@ -87,6 +94,16 @@ function applyPosition(position) {
   badge.textContent = `${done} / ${target} inspected`;
   badge.classList.toggle('done', done >= target);
 
+  const skipped = el('skipped-before');
+  skipped.classList.toggle('shown', Boolean(position.skipped_before));
+  if (position.skipped_before) {
+    const when = new Date(position.skipped_before.ts).toLocaleString();
+    const why = position.skipped_before.reason;
+    skipped.textContent = `You skipped this source on ${when}`
+      + (why ? ` — "${why}"` : '')
+      + '. It is back because everything else available to you is done.';
+  }
+
   const recorded = el('recorded');
   recorded.classList.toggle('shown', Boolean(position.recorded));
   if (position.recorded) {
@@ -103,6 +120,7 @@ function applyPosition(position) {
   el('undo').disabled = !position.recorded;
   el('submit').textContent = position.recorded ? 'revise & next' : 'record & next';
   state.form?.setValues(position.recorded ? position.recorded.form : null);
+  updateBatch(position);
   updateSubmitNote();
 }
 
@@ -202,6 +220,24 @@ async function submit() {
   }
 }
 
+async function takeBatch(size) {
+  const batch = await request('/api/batch', {
+    method: 'POST',
+    body: JSON.stringify({ size: Number(size) || undefined }),
+  });
+  if (batch.short && batch.size > 0) {
+    window.alert(`Requested ${batch.requested}, allocated ${batch.size} — `
+      + 'that is all that is available to you right now.');
+  }
+  el('batch-done').classList.remove('shown');
+  await go(await request('/api/resume'));
+}
+
+async function signOut() {
+  await request('/api/logout', { method: 'POST' });
+  window.location.href = '/login';
+}
+
 async function skip() {
   if (state.busy || !state.position?.object_id) return;
   await go(await post({ kind: 'skip', object_id: state.position.object_id }));
@@ -282,6 +318,30 @@ function cycleSelection() {
   const at = candidates.indexOf(state.plot.selected);
   state.plot.select(candidates[(at + 1) % candidates.length]);
   refreshGroupPanel();
+}
+
+/** Header summary of the current batch, and the panel shown when it runs out. */
+function updateBatch(position) {
+  const batch = position?.batch;
+  if (!batch || !batch.total) {
+    el('batch-progress').textContent = '';
+    return;
+  }
+  const done = batch.answered + batch.skipped;
+  el('batch-progress').textContent = `batch ${done}/${batch.total}`;
+
+  const panel = el('batch-done');
+  panel.classList.toggle('shown', Boolean(batch.finished));
+  if (batch.finished) {
+    const pool = position.pool;
+    el('batch-done-text').textContent = pool > 0
+      ? `Batch finished — ${batch.answered} recorded, ${batch.skipped} skipped. `
+        + `${pool} source${pool === 1 ? '' : 's'} still available to you.`
+      : `Batch finished — ${batch.answered} recorded, ${batch.skipped} skipped. `
+        + 'Nothing else is available to you right now: every source is either '
+        + 'finished or held by somebody else.';
+    el('next-batch').disabled = pool === 0;
+  }
 }
 
 function updateClipStatus() {
@@ -387,6 +447,11 @@ async function boot() {
 
   el('project-name').textContent = state.project.name;
   document.title = `vitool — ${state.project.name}`;
+  el('who').textContent = `${state.project.user} (${state.project.role})`;
+  el('admin-link').hidden = state.project.role !== 'manager';
+  el('next-batch-size').value = state.project.batch_defaults.size;
+  el('next-batch-size').max = state.project.batch_defaults.max;
+
   const p = state.project.progress;
   el('phase-note').textContent =
     `${p.objects} objects, ${p.complete} complete at ${p.reachable} inspection`
@@ -414,18 +479,25 @@ async function boot() {
     event.target.classList.toggle('active', state.plot.toggleYLock());
   });
   el('error-skip').addEventListener('click', () => step(1));
+  el('logout').addEventListener('click', signOut);
+  el('logout-2').addEventListener('click', signOut);
+  el('next-batch').addEventListener('click', () => takeBatch(el('next-batch-size').value));
   el('goto').addEventListener('keydown', (event) => {
     if (event.key === 'Enter') gotoId(event.target.value.trim());
   });
   window.addEventListener('keydown', onKeyDown);
 
-  // ?id= wins over the cursor: a shared link should show what it says.
-  const requested = new URL(window.location).searchParams.get('id');
-  if (requested) {
-    await gotoId(requested);
-  } else {
-    await go(await request('/api/resume'));
+  const position = await request('/api/resume');
+  if (!position.object_id) {
+    // Signed in but holding nothing: offer a batch rather than an empty plot.
+    el('batch-done').classList.add('shown');
+    el('batch-done-text').textContent = position.pool > 0
+      ? `You are not holding any sources. ${position.pool} are available to you.`
+      : 'You are not holding any sources, and none are available right now.';
+    el('next-batch').disabled = position.pool === 0;
+    return;
   }
+  await go(position);
 }
 
 boot();

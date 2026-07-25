@@ -23,7 +23,7 @@ the code that writes to it, and that code is going to keep changing.
 `var/events.jsonl` is the record. Every state change is an appended line. The
 file is only ever opened in append mode; no code path rewrites it.
 
-`var/vi.sqlite` is a **materialized view** — `users`, `results`, `cursor` and
+`var/vi.sqlite` is a **materialized view** — `users`, `results`, `skips` and
 `inspections` are all pure functions of the log, and `vi rebuild` recomputes
 them from it. Losing the database costs nothing but the time to replay.
 
@@ -42,17 +42,19 @@ Three consequences follow, and each is load-bearing:
   object was answered, then revised, then withdrawn, at these times, by this
   person" stays answerable — which is the whole point of an audit trail.
 
-There is one deliberate exception to durability. Judgement events are `fsync`'d;
-`cursor` events are written and flushed but not `fsync`'d. Losing a `submit`
-loses somebody's considered opinion; losing a `cursor` costs one object of
-re-navigation. Cursor lines still reach the disk at the next judgement's
-`fsync`, since that flushes everything before them in the file.
+Phase 2 made one exception to durability, `fsync`-ing judgements but not cursor
+moves. Phase 3 removed cursor events from the log entirely, so the exception
+went with them: every kind now costs one `fsync`, because every kind is a fact.
 
-The cursor is in the log at all, rather than derived as "first object without a
-result", because §12 asks to *resume at exactly the right object*. A derived
-cursor is wrong precisely when an inspector has navigated backwards to
-re-examine something — which is when being returned to the wrong place is most
-disruptive.
+The cursor was in the log at all, rather than derived as "first object without a
+result", because §12 asks to *resume at exactly the right object*.
+
+> **Superseded in Phase 3.** The batch-lease model releases leases when a
+> session ends, so a position inside a batch does not outlive the batch and
+> logging it would preserve a pointer to nothing. The `cursor` event kind was
+> removed and the cursor became ephemeral state. See
+> [0004-batch-lease-allocation.md](0004-batch-lease-allocation.md). Everything
+> else in this ADR stands.
 
 Assignments are the opposite case and are **not** replayed: they are derived
 from the index, the config and the user list, so a log replayed against a

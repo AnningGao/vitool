@@ -14,37 +14,56 @@ SQLite, so the failure modes are ordered the way we want them:
 Reversing that order would allow the opposite: SQLite holding a judgement that
 the log cannot reproduce, which is the one state from which real work is lost.
 
-**Judgements are fsync'd; cursor moves are not.**  Losing a ``submit`` loses
-somebody's considered opinion. Losing a ``cursor`` costs one object of
-re-navigation. Cursor lines still reach the disk at the next judgement's fsync,
-since that flushes everything written before them.
-
 Events are never edited. A correction is a new ``submit``; an undo is a
 ``revert`` naming the event it supersedes. The original line stays forever, so
 "this object was answered, then unanswered, at these times" remains answerable.
+
+**More than one process may append.**  ``vi adduser`` is expected to run against
+a live server, so every append takes an exclusive ``flock`` for its duration and,
+under that lock, notices if the file grew since this process last wrote and
+re-reads the tail to pick the next id up from there.  Interleaved lines and
+colliding ids are the one corruption this format cannot survive, so the lock is
+held around the id choice and the write together, never around one alone.
 """
 
 from __future__ import annotations
 
+import fcntl
 import json
 import os
 import sqlite3
 import threading
 from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from types import TracebackType
 from typing import Any
 
-__all__ = ["DURABLE_KINDS", "EVENT_KINDS", "Event", "EventLog", "LogError", "replay"]
+__all__ = [
+    "DURABLE_KINDS",
+    "EVENT_KINDS",
+    "Event",
+    "EventLog",
+    "LogError",
+    "record_skip",
+    "replay",
+    "utc_now",
+]
 
-# `user_add` predates any user row, so it carries the account itself.
-# `cursor` is position, not judgement. The other three are the record.
-EVENT_KINDS = ("user_add", "cursor", "submit", "skip", "revert")
+# `user_add` and `user_passwd` predate or change an account, so they carry it.
+# The other three are the record of what inspectors decided.
+#
+# There is deliberately no `cursor` kind. Phase 2 logged cursor moves so a
+# restart could resume exactly; under the batch-lease model a restart releases
+# leases, so a position inside a batch that no longer exists is meaningless.
+# The cursor survives a browser reload via the `cursor` table, which is
+# ephemeral state like the lease itself.
+EVENT_KINDS = ("user_add", "user_passwd", "submit", "skip", "revert")
 
-# Kinds worth an fsync of their own; see the module docstring.
-DURABLE_KINDS = ("user_add", "submit", "skip", "revert")
+# Every kind is a fact worth an fsync now that position is not logged.
+DURABLE_KINDS = EVENT_KINDS
 
 
 class LogError(RuntimeError):
@@ -133,12 +152,32 @@ class EventLog:
         self._lock = threading.Lock()
         self._handle = self.path.open("a", encoding="utf-8")
         self._next_id = self._scan_last_id() + 1
+        self._seen_size = self._size()
+
+    def _size(self) -> int:
+        try:
+            return self.path.stat().st_size
+        except FileNotFoundError:  # pragma: no cover - the file is created on open
+            return 0
 
     def _scan_last_id(self) -> int:
         last = 0
         for event in self.read():
             last = max(last, event.id)
         return last
+
+    @contextmanager
+    def _exclusive(self) -> Iterator[None]:
+        """Hold an exclusive advisory lock on the log for the duration of a write.
+
+        ``flock`` is per open file description and is released if the process
+        dies, so a crash cannot leave the log permanently locked.
+        """
+        fcntl.flock(self._handle.fileno(), fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(self._handle.fileno(), fcntl.LOCK_UN)
 
     def read(self) -> Iterator[Event]:
         """Yield every event in the file, oldest first.
@@ -189,7 +228,13 @@ class EventLog:
         """
         if kind not in EVENT_KINDS:
             raise LogError(f"unknown event kind {kind!r}; expected one of {', '.join(EVENT_KINDS)}")
-        with self._lock:
+        with self._lock, self._exclusive():
+            # Another process (`vi adduser` against a live server) may have
+            # appended since our last write. Choosing an id without checking
+            # would silently duplicate one, so the check happens under the same
+            # lock that guards the write.
+            if self._size() != self._seen_size:
+                self._next_id = self._scan_last_id() + 1
             event = Event(
                 id=self._next_id,
                 user=user,
@@ -203,6 +248,7 @@ class EventLog:
             self._handle.flush()
             if kind in DURABLE_KINDS:
                 os.fsync(self._handle.fileno())
+            self._seen_size = self._size()
         return event
 
     def close(self) -> None:
@@ -250,6 +296,7 @@ def replay(conn: sqlite3.Connection, events: Iterator[Event] | list[Event]) -> i
             the point of it.
     """
     conn.execute("DELETE FROM results")
+    conn.execute("DELETE FROM skips")
     conn.execute("DELETE FROM cursor")
     conn.execute("DELETE FROM inspections")
     conn.execute("DELETE FROM assignments")
@@ -305,16 +352,18 @@ def replay(conn: sqlite3.Connection, events: Iterator[Event] | list[Event]) -> i
             ),
         )
 
-        if event.kind == "cursor":
+        if event.kind == "user_passwd":
             conn.execute(
-                "INSERT INTO cursor (user_id, order_index) VALUES (?, ?) "
-                "ON CONFLICT (user_id) DO UPDATE SET order_index = excluded.order_index",
-                (user_id, int(event.payload.get("order_index", 0))),
+                "UPDATE users SET password_hash = ? WHERE id = ?",
+                (str(event.payload.get("password_hash", "")), user_id),
             )
         elif event.kind == "submit":
             assert event.object_id is not None
             submitted[event.id] = (event.user, event.object_id)
             _set_result(conn, user_id, event.object_id, event.id, event.ts, event.payload)
+        elif event.kind == "skip":
+            assert event.object_id is not None
+            record_skip(conn, user_id, event.object_id, event.ts)
         elif event.kind == "revert":
             target = int(event.payload.get("event_id", 0))
             if target not in submitted:
@@ -377,6 +426,20 @@ def _restore_previous(
         "ON CONFLICT (user_id, object_id) DO UPDATE SET "
         "event_id = excluded.event_id, ts = excluded.ts, payload_json = excluded.payload_json",
         (user_id, object_id, previous, row["ts"], row["payload_json"]),
+    )
+
+
+def record_skip(conn: sqlite3.Connection, user_id: int, object_id: str, ts: str) -> None:
+    """Note that this user declined this object.
+
+    A skip is not a judgement and never counts towards an object's inspections,
+    but it does change what the pool offers *this* inspector: a source they have
+    already declined drops behind everything else available to them.
+    """
+    conn.execute(
+        "INSERT INTO skips (user_id, object_id, n, last_ts) VALUES (?, ?, 1, ?) "
+        "ON CONFLICT (user_id, object_id) DO UPDATE SET n = n + 1, last_ts = excluded.last_ts",
+        (user_id, object_id, ts),
     )
 
 
