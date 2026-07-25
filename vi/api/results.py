@@ -168,6 +168,17 @@ async def post_result(request: Request, body: dict[str, Any] = BODY) -> dict[str
             return _position(request, user, store.cursor(user))
 
         if kind == "skip":
+            # A skip says "I am not answering this", which cannot be true of a
+            # source this inspector has already answered. The page hides the
+            # button in that case; this is the guard that makes it impossible
+            # rather than merely unlikely, because a stale page or a hand-made
+            # request would otherwise put a contradictory event in the log.
+            if store.result(user, object_id) is not None:
+                raise HTTPException(
+                    status_code=409,
+                    detail="this object is already recorded; undo it first if you "
+                    "meant to withdraw the answer",
+                )
             store.record_skip(user, object_id, str(body.get("reason", "")))
         else:
             existing = store.result(user, object_id)

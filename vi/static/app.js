@@ -118,6 +118,9 @@ function applyPosition(position) {
     );
   }
   el('undo').disabled = !position.recorded;
+  // Skipping is only meaningful before an answer exists. Once one does, the
+  // action available is undo, not skip.
+  el('skip').hidden = Boolean(position.recorded);
   el('submit').textContent = position.recorded ? 'revise & next' : 'record & next';
   state.form?.setValues(position.recorded ? position.recorded.form : null);
   updateBatch(position);
@@ -239,7 +242,9 @@ async function signOut() {
 }
 
 async function skip() {
-  if (state.busy || !state.position?.object_id) return;
+  // Guarded as well as hidden, so the `s` key cannot do what the button will
+  // not: skipping something you have already answered is a contradiction.
+  if (state.busy || !state.position?.object_id || state.position.recorded) return;
   await go(await post({ kind: 'skip', object_id: state.position.object_id }));
 }
 

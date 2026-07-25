@@ -84,6 +84,33 @@ def test_skipping_advances_but_does_not_count(client: TestClient) -> None:
     assert back["inspections"]["done"] == 0
 
 
+def test_an_answered_object_cannot_then_be_skipped(client: TestClient) -> None:
+    """A skip means "I am not answering this" — it cannot follow an answer.
+
+    The page hides the button once a record exists, but the refusal lives here:
+    a stale page or a hand-made request must not be able to write an event that
+    contradicts the judgement sitting next to it.
+    """
+    object_id = client.get("/api/resume").json()["object_id"]
+    submit(client, object_id)
+    client.get("/api/prev")
+
+    response = client.post("/api/result", json={"kind": "skip", "object_id": object_id})
+    assert response.status_code == 409
+    assert "undo it first" in response.json()["detail"]
+
+    position = client.get("/api/resume").json()
+    assert position["recorded"]["form"] == GOOD_FORM, "the answer is untouched"
+    assert position["skipped_before"] is None, "and no skip was recorded"
+
+    # Undoing first is the honest way to withdraw, and then a skip is fine.
+    client.post("/api/result", json={"kind": "revert", "object_id": object_id})
+    assert (
+        client.post("/api/result", json={"kind": "skip", "object_id": object_id}).status_code
+        == 200
+    )
+
+
 @pytest.mark.parametrize(
     ("form", "message"),
     [
