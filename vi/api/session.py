@@ -21,6 +21,21 @@ BODY = Body(...)
 _FAILURE_DELAY_S = 0.25
 
 
+def _sweep(request: Request) -> int:
+    """Reclaim leases from inspectors who have gone quiet.
+
+    Run wherever somebody is about to need work rather than on a timer.
+
+    Skipped entirely under ``--no-auth``: that mode has no sessions at all, so
+    every lease would look abandoned and the single local inspector would have
+    their batch taken away from under them on their own first heartbeat.
+    """
+    if not request.app.state.auth_required:
+        return 0
+    store = get_store(request)
+    return batch.sweep(store.conn, store.config)
+
+
 @router.get("/batch-defaults")
 def batch_defaults(request: Request) -> dict[str, Any]:
     """Batch policy for the sign-in form.
@@ -55,6 +70,9 @@ def login(request: Request, response: Response, body: dict[str, Any] = BODY) -> 
         raise HTTPException(status_code=401, detail="incorrect username or password")
 
     user = store.user(name)
+    # Before allocating, not after: sources abandoned by whoever left last
+    # should be available to whoever is arriving now.
+    _sweep(request)
     token = create_session(store.conn, user.id, days=store.config.auth.session_days)
     response.set_cookie(
         COOKIE_NAME,
@@ -88,6 +106,29 @@ def logout(request: Request, response: Response) -> dict[str, Any]:
             released = batch.release_user(store.conn, user_id)
     response.delete_cookie(COOKIE_NAME, path="/")
     return {"released": released}
+
+
+@router.post("/ping")
+def ping(request: Request) -> dict[str, Any]:
+    """The open page saying it is still there, and the reclaim pass it triggers.
+
+    Resolving the session refreshes its ``last_seen_ts`` *before* the sweep runs,
+    so a page can never sweep away its own lease no matter how the grace window
+    is set.
+
+    Returns:
+        ``holding`` — whether this inspector still has a lease. A page that
+        believed it had one and is told otherwise was asleep past the grace
+        window, and needs to say so rather than let its inspector annotate a
+        source that now belongs to somebody else.
+    """
+    user = current_user(request)
+    store = get_store(request)
+    released = _sweep(request)
+    return {
+        "holding": batch.current_batch(store.conn, user.id) is not None,
+        "released": released,
+    }
 
 
 @router.get("/me")
@@ -141,6 +182,7 @@ def take_batch(request: Request, body: dict[str, Any] = BODY) -> dict[str, Any]:
     """
     user = current_user(request)
     store = get_store(request)
+    _sweep(request)
     size = int(body.get("size") or store.config.batch.size)
     taken = batch.allocate(store.conn, user.id, store.config, size)
     return _batch_payload(taken)

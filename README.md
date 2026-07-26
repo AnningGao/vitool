@@ -302,9 +302,10 @@ order       = "index"  # tie-break: campaign order (an id_list is usually ranked
 # order     = "shuffle"  # or a stable per-user hash, decorrelating fatigue from rank
 
 [batch]
-size         = 20      # pre-filled in the inspector's batch box
-max          = 200     # most one lease may hold
-idle_minutes = 120     # a session quiet this long loses its batch
+size                = 20   # pre-filled in the inspector's batch box
+max                 = 200  # most one lease may hold
+lease_grace_seconds = 90   # silence this long and the batch goes back to the pool
+idle_minutes        = 120  # a session quiet this long ends, requiring a fresh sign-in
 ```
 
 A source is offered to an inspector when it has not reached `inspections`,
@@ -318,11 +319,22 @@ else available to that inspector is exhausted, and the page says so when it
 does. That way a source several people skip cannot quietly vanish below its
 target; the admin view lists repeatedly-skipped sources instead.
 
-**Any session ending returns the unfinished batch to the pool** — signing out,
-expiry, the idle timeout, or a server restart. So the pool is always an honest
-picture of what needs doing, and nothing is stranded behind somebody who closed
-their laptop. The cost is that an interrupted batch is not restored; you sign in
-and take a fresh one. Recorded answers are of course untouched.
+**Stopping work returns the unfinished batch to the pool** — signing out, a
+server restart, session expiry, or simply going away. That last case is the
+common one and it is detected by a heartbeat: the open page pings every 20s, and
+`lease_grace_seconds` of silence releases the lease. Closing a tab, quitting the
+browser, shutting the laptop and pulling the plug all look identical from the
+server, and all are handled the same way — a browser cannot reliably announce any
+of them, and the events that try (`pagehide`, `beforeunload`) fire on an ordinary
+reload too, which would scatter a batch every time somebody pressed F5.
+
+So the pool is always an honest picture of what needs doing, and nothing is
+stranded behind somebody who left. The cost is that an interrupted batch is not
+restored; you sign in and take a fresh one. Recorded answers are of course
+untouched — only the sources you had not got to go back.
+
+Coming back inside the grace window changes nothing: a reload takes a second and
+the new page resumes pinging immediately.
 
 See [docs/adr/0004-batch-lease-allocation.md](docs/adr/0004-batch-lease-allocation.md).
 

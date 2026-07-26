@@ -242,6 +242,57 @@ async function signOut() {
   window.location.href = '/login';
 }
 
+// --------------------------------------------------------------------------
+// heartbeat
+// --------------------------------------------------------------------------
+
+// Closing a tab tells the server nothing: there is no goodbye a browser can be
+// trusted to send. `pagehide` and `beforeunload` fire on an ordinary reload too,
+// so acting on them would scatter a batch every time somebody pressed F5, and
+// neither fires at all when the machine dies. So presence is stated positively —
+// while this page is open it says so, and vi/batch.py takes the lease back once
+// it stops hearing that.
+//
+// This interval must stay well under [batch] lease_grace_seconds, with room for
+// the ~60s that browsers throttle timers to in a backgrounded tab.
+const PING_MS = 20000;
+
+/** Offer a fresh batch. Shown when we hold nothing, whatever the reason. */
+function showNoBatch(position, reason) {
+  el('batch-done').classList.add('shown');
+  const pool = position.pool;
+  el('batch-done-text').textContent = `${reason} `
+    + (pool > 0
+      ? `${pool} source${pool === 1 ? '' : 's'} available to you.`
+      : 'Nothing is available to you right now.');
+  el('next-batch').disabled = pool === 0;
+}
+
+async function heartbeat() {
+  try {
+    const { holding } = await request('/api/ping', { method: 'POST' });
+    if (holding || !state.position?.object_id) return;
+    // Asleep past the grace window: the sources on screen are somebody else's
+    // to do now, and saying so is better than a puzzling refusal on submit.
+    const position = await request('/api/resume');
+    await go(position);
+    showNoBatch(position, 'This page went quiet for long enough to look abandoned, '
+      + 'so your unfinished sources went back to the pool.');
+  } catch {
+    // A dropped ping is not worth interrupting anyone for; the next one is 20s
+    // away, and a genuinely dead session redirects to /login inside request().
+  }
+}
+
+function startHeartbeat() {
+  window.setInterval(heartbeat, PING_MS);
+  // A backgrounded tab has its timers throttled, so ping the moment it comes
+  // back rather than waiting out an interval that may have been stretched.
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') heartbeat();
+  });
+}
+
 async function skip() {
   // Guarded as well as hidden, so the `s` key cannot do what the button will
   // not: skipping something you have already answered is a contradiction.
@@ -630,14 +681,12 @@ async function boot() {
   });
   window.addEventListener('keydown', onKeyDown);
 
+  startHeartbeat();
+
   const position = await request('/api/resume');
   if (!position.object_id) {
     // Signed in but holding nothing: offer a batch rather than an empty plot.
-    el('batch-done').classList.add('shown');
-    el('batch-done-text').textContent = position.pool > 0
-      ? `You are not holding any sources. ${position.pool} are available to you.`
-      : 'You are not holding any sources, and none are available right now.';
-    el('next-batch').disabled = position.pool === 0;
+    showNoBatch(position, 'You are not holding any sources.');
     return;
   }
   await go(position);

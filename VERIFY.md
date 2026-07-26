@@ -221,6 +221,22 @@ vi serve --project projects/desi --port 8000
     - [ ] On a source you have already recorded, the **skip button is gone**
           (the `s` key does nothing either); undo is the way to withdraw.
 
+22. **Closing a tab returns the work.** This is the one step that needs a short
+    `lease_grace_seconds` to be watchable — put `lease_grace_seconds = 30` in
+    `[batch]` and restart, then set it back afterwards.
+
+    - [ ] With ana part-way through a batch, **close her tab** — no sign-out.
+    - [ ] Within 30s, ben takes a batch and is offered the sources she was
+          holding. The ones she had already recorded stay hers and stay done.
+    - [ ] Reopening `http://127.0.0.1:8000` as ana says her sources went back to
+          the pool and offers a fresh batch, rather than letting her annotate
+          work that is now ben's.
+    - [ ] **A reload is not a departure**: with ana holding a batch, press F5
+          repeatedly and leave the page a minute. She keeps every source. (This
+          is why the tab-close events are not used — they fire on reload too.)
+    - [ ] Watch the network panel: one `POST /api/ping` every 20s, and nothing
+          else while you pan and zoom.
+
 ## Not yet
 
 No Caddy, systemd or Litestream — Phase 4.

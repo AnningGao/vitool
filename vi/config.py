@@ -131,14 +131,19 @@ class BatchConfig:
         max: The most one lease may hold. A lease hides those sources from
             everyone else until it ends, so without a bound one inspector can
             take the whole campaign and leave the others with an empty pool.
-        idle_minutes: How long a session may go untouched before it is treated
-            as ended and its lease released. Sources must never be stuck behind
-            somebody who closed their laptop.
+        idle_minutes: How long a session may go untouched before the session
+            itself is treated as ended, requiring a fresh sign-in.
+        lease_grace_seconds: How long after an inspector's last heartbeat their
+            lease is held. The open page pings every few seconds; closing the
+            tab stops the pings, and there is no other way for a browser to say
+            it has gone. Long enough that a reload or a slow network is not
+            mistaken for leaving, short enough that sources come back quickly.
     """
 
     size: int = 20
     max: int = 200
     idle_minutes: int = 120
+    lease_grace_seconds: int = 90
 
 
 @dataclass(frozen=True)
@@ -344,7 +349,7 @@ def _parse_assignment(table: dict[str, Any]) -> AssignmentConfig:
 def _parse_batch(table: dict[str, Any]) -> BatchConfig:
     _require_keys(
         table,
-        allowed={"size", "max", "idle_minutes"},
+        allowed={"size", "max", "idle_minutes", "lease_grace_seconds"},
         required=set(),
         where="[batch]",
     )
@@ -359,7 +364,21 @@ def _parse_batch(table: dict[str, Any]) -> BatchConfig:
     maximum = positive("max", 200)
     if size > maximum:
         raise ConfigError(f"[batch] size {size} exceeds max {maximum}")
-    return BatchConfig(size=size, max=maximum, idle_minutes=positive("idle_minutes", 120))
+    grace = positive("lease_grace_seconds", 90)
+    if grace < 30:
+        # Browsers throttle timers in background tabs to about one a minute, so
+        # a grace window under that would strip a lease from somebody who has
+        # merely switched tabs.
+        raise ConfigError(
+            f"[batch] lease_grace_seconds must be at least 30 to survive browser "
+            f"timer throttling, got {grace}"
+        )
+    return BatchConfig(
+        size=size,
+        max=maximum,
+        idle_minutes=positive("idle_minutes", 120),
+        lease_grace_seconds=grace,
+    )
 
 
 def _parse_auth(table: dict[str, Any]) -> AuthConfig:

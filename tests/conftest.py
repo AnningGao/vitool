@@ -154,9 +154,10 @@ def signed_in(
         yield client
     finally:
         # Sign out rather than merely dropping the client: closing a browser
-        # leaves the session (and its lease) alive server-side, which is
-        # realistic but not what a test that has finished with an inspector
-        # means. Leaving leases behind would starve the next inspector.
+        # leaves the session (and, until the heartbeat has been silent for
+        # `lease_grace_seconds`, its lease) alive server-side. Realistic, but not
+        # what a test that has finished with an inspector means, and no test
+        # should have to wait out a grace window to free the pool.
         client.post("/api/logout")
         client.close()
 

@@ -75,6 +75,47 @@ def test_assignment_and_store_defaults(make_project: ProjectFactory, demo_fits: 
     assert config.store.log == config.root / "var" / "events.jsonl"
 
 
+def test_batch_defaults(make_project: ProjectFactory, demo_fits: Path) -> None:
+    config = make_project(toml=MINIMAL.format(data_path=demo_fits), index=False)
+    assert config.batch.size == 20
+    assert config.batch.max == 200
+    # The lease follows the page's heartbeat, so this is how long silence is
+    # tolerated before an inspector is presumed to have gone.
+    assert config.batch.lease_grace_seconds == 90
+    assert config.batch.idle_minutes == 120
+
+
+def test_batch_section_is_parsed(make_project: ProjectFactory, demo_fits: Path) -> None:
+    toml = MINIMAL.format(data_path=demo_fits) + (
+        "\n[batch]\nsize = 5\nmax = 50\nlease_grace_seconds = 45\nidle_minutes = 30\n"
+    )
+    config = make_project(toml=toml, index=False)
+    assert (config.batch.size, config.batch.max) == (5, 50)
+    assert config.batch.lease_grace_seconds == 45
+    assert config.batch.idle_minutes == 30
+
+
+@pytest.mark.parametrize(
+    ("mutation", "message"),
+    [
+        ("lease_grace_seconds = 0", "positive integer"),
+        ("lease_grace_seconds = -5", "positive integer"),
+        ("lease_grace_seconds = 1.5", "positive integer"),
+        # Browsers throttle a background tab's timers to roughly one a minute,
+        # so a window under 30s would evict somebody for switching tabs.
+        ("lease_grace_seconds = 10", "at least 30"),
+        ("lease_grace = 90", "unknown key"),
+        ("size = 300", "exceeds max"),
+    ],
+)
+def test_bad_batch_section_is_rejected(
+    make_project: ProjectFactory, demo_fits: Path, mutation: str, message: str
+) -> None:
+    toml = MINIMAL.format(data_path=demo_fits) + f"\n[batch]\n{mutation}\n"
+    with pytest.raises(ConfigError, match=message):
+        make_project(toml=toml, index=False)
+
+
 def test_assignment_section_is_parsed(make_project: ProjectFactory, demo_fits: Path) -> None:
     toml = MINIMAL.format(data_path=demo_fits) + (
         '\n[assignment]\ninspections = 3\norder = "shuffle"\n'

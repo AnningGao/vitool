@@ -338,6 +338,109 @@ def test_an_idle_session_loses_its_lease(store: RuntimeStore) -> None:
 
 
 # --------------------------------------------------------------------------
+# the heartbeat: closing a tab
+# --------------------------------------------------------------------------
+#
+# A browser cannot be trusted to say goodbye — `pagehide` fires on a reload as
+# readily as on a close, and nothing fires at all when the machine dies. So the
+# lease follows silence instead: the open page says it is there, and stopping
+# is what ends the lease. These tests age `last_seen_ts` rather than sleeping.
+
+
+def quiet_for(store: RuntimeStore, seconds: int) -> None:
+    """Backdate every session, as though nobody had pinged for that long."""
+    from vi.auth import quiet_since
+
+    store.conn.execute("UPDATE sessions SET last_seen_ts = ?", (quiet_since(seconds),))
+    store.conn.commit()
+
+
+def test_a_lease_survives_while_the_page_is_still_pinging(store: RuntimeStore) -> None:
+    from vi.auth import create_session
+
+    ana = store.user("ana")
+    create_session(store.conn, ana.id, days=7)
+    batch.allocate(store.conn, ana.id, store.config, 3)
+
+    quiet_for(store, 30)  # one ping ago, at a 20s interval
+    assert batch.release_stale(store.conn, grace_seconds=90) == 0
+    assert batch.current_batch(store.conn, ana.id) is not None
+
+
+def test_a_lease_is_released_once_the_pings_stop(store: RuntimeStore) -> None:
+    from vi.auth import create_session
+
+    ana = store.user("ana")
+    create_session(store.conn, ana.id, days=7)
+    batch.allocate(store.conn, ana.id, store.config, 3)
+
+    quiet_for(store, 300)  # the tab has been closed for five minutes
+    assert batch.release_stale(store.conn, grace_seconds=90) == 3
+    assert batch.current_batch(store.conn, ana.id) is None
+    # The session itself is untouched: she may well come back, and is still
+    # signed in when she does. Only `release_idle` ends a session.
+    assert store.conn.execute("SELECT COUNT(*) AS n FROM sessions").fetchone()["n"] == 1
+
+
+def test_a_second_open_browser_keeps_the_lease(store: RuntimeStore) -> None:
+    """Two tabs, one closed. Staleness is per person, not per session."""
+    from vi.auth import create_session
+
+    ana = store.user("ana")
+    create_session(store.conn, ana.id, days=7)
+    batch.allocate(store.conn, ana.id, store.config, 3)
+    quiet_for(store, 300)
+    create_session(store.conn, ana.id, days=7)  # the other browser, still open
+
+    assert batch.release_stale(store.conn, grace_seconds=90) == 0
+    assert batch.current_batch(store.conn, ana.id) is not None
+
+
+def test_a_lease_with_no_session_behind_it_is_released(store: RuntimeStore) -> None:
+    # Not reachable through the API — but a lease whose session vanished is
+    # exactly the stranded state this sweep exists to clear, and `MAX` over no
+    # rows is NULL, which has to compare as "long ago" rather than as "never".
+    ana = store.user("ana")
+    batch.allocate(store.conn, ana.id, store.config, 3)
+    assert batch.release_stale(store.conn, grace_seconds=90) == 3
+
+
+def test_going_quiet_returns_the_unanswered_sources_only(store: RuntimeStore) -> None:
+    from vi.auth import create_session
+
+    ana, ben = store.user("ana"), store.user("ben")
+    create_session(store.conn, ana.id, days=7)
+    taken = ids(batch.allocate(store.conn, ana.id, store.config, 4))
+    store.record_submit(ana, taken[0], {"quality": "good", "z_vi": 1.0})
+
+    quiet_for(store, 300)
+    assert batch.release_stale(store.conn, grace_seconds=90) == 4
+
+    offered = ids(batch.allocate(store.conn, ben.id, store.config, 6))
+    assert taken[0] not in offered, "her answer stands; the source is done"
+    for object_id in taken[1:]:
+        assert object_id in offered, "what she had not got to is anyone's again"
+
+
+def test_the_sweep_runs_both_passes(store: RuntimeStore) -> None:
+    """`sweep` exists so a caller cannot wire up one pass and forget the other."""
+    from vi.auth import create_session
+
+    ana = store.user("ana")
+    create_session(store.conn, ana.id, days=7)
+    batch.allocate(store.conn, ana.id, store.config, 3)
+
+    # Quiet for hours: past the lease grace *and* past the session idle limit,
+    # so both passes have something to do and each one's effect is visible.
+    quiet_for(store, 3 * 3600)
+    assert batch.sweep(store.conn, store.config) == 3
+    assert batch.current_batch(store.conn, ana.id) is None, "release_stale did not run"
+    assert (
+        store.conn.execute("SELECT COUNT(*) AS n FROM sessions").fetchone()["n"] == 0
+    ), "release_idle did not run"
+
+
+# --------------------------------------------------------------------------
 # concurrency
 # --------------------------------------------------------------------------
 
@@ -500,3 +603,110 @@ def test_two_inspectors_get_disjoint_batches_over_http(make_project: ProjectFact
         his = {o["id"] for o in [{"id": i} for i in ben.get("/api/me").json()["batch"]["objects"]]}
         assert len(hers) == len(his) == 3
         assert not hers & his
+
+
+# --------------------------------------------------------------------------
+# the heartbeat, over HTTP
+# --------------------------------------------------------------------------
+
+
+def age_sessions(app: object, seconds: int) -> None:
+    """Backdate every session of a running app: nobody has pinged for a while."""
+    from vi.auth import quiet_since
+
+    conn = app.state.store.conn  # type: ignore[attr-defined]
+    conn.execute("UPDATE sessions SET last_seen_ts = ?", (quiet_since(seconds),))
+    conn.commit()
+
+
+def test_a_ping_can_never_sweep_away_its_own_lease(make_project: ProjectFactory) -> None:
+    """The ordering inside /api/ping, which is the difference between a
+    heartbeat and a footgun: resolving the session refreshes ``last_seen_ts``
+    before the sweep reads it. Ana has been silent for an hour here, and her own
+    ping is what makes her present again — so it must not also be what evicts
+    her."""
+    config = make_project()
+    make_users(config, ("ana", "inspector"))
+    app = create_app(config.root, auth_required=True)
+    try:
+        with signed_in(app, "ana", "ana", size=3) as ana:
+            age_sessions(app, 3600)
+            body = ana.post("/api/ping").json()
+            assert body["holding"] is True
+            assert body["released"] == 0
+            assert len(ana.get("/api/me").json()["batch"]["objects"]) == 3
+    finally:
+        app.state.store.close()
+        app.state.runtime.close()
+
+
+def test_a_ping_reclaims_the_batch_of_someone_who_closed_their_tab(
+    make_project: ProjectFactory,
+) -> None:
+    """The whole point: ana closes her tab, ben carries on, and her sources
+    become his to do without anybody restarting anything."""
+    config = make_project()
+    make_users(config, ("ana", "inspector"), ("ben", "inspector"))
+    app = create_app(config.root, auth_required=True)
+    try:
+        with signed_in(app, "ana", "ana", size=3) as ana, \
+             signed_in(app, "ben", "ben", size=1) as ben:
+            hers = ana.get("/api/me").json()["batch"]["objects"]
+            assert ben.get("/api/me").json()["pool"] == 2, "hers are not available yet"
+
+            # Ana's tab is gone: no logout, no request, just silence.
+            age_sessions(app, 3600)
+            ben.post("/api/ping")
+
+            assert ben.get("/api/me").json()["pool"] == 5
+            # And she is told, rather than left annotating somebody else's work.
+            assert ana.post("/api/ping").json()["holding"] is False
+            assert ana.get("/api/resume").json()["object_id"] is None
+            assert set(hers) <= set(
+                ben.post("/api/batch", json={"size": 6}).json()["objects"]
+            )
+    finally:
+        app.state.store.close()
+        app.state.runtime.close()
+
+
+def test_taking_a_batch_reclaims_before_it_allocates(make_project: ProjectFactory) -> None:
+    """Asking for work is the other moment the pool should be swept: otherwise
+    an inspector is told the campaign is empty while a departed colleague's
+    lease sits there."""
+    config = make_project()
+    make_users(config, ("ana", "inspector"), ("ben", "inspector"))
+    app = create_app(config.root, auth_required=True)
+    try:
+        with signed_in(app, "ana", "ana", size=6) as ana, \
+             signed_in(app, "ben", "ben", size=6) as ben:
+            assert ben.get("/api/me").json()["batch"] is None, "ana holds all six"
+            ana.get("/api/me")  # ana is the one who has been signed in longest
+            age_sessions(app, 3600)
+            assert ben.post("/api/batch", json={"size": 6}).json()["size"] == 6
+    finally:
+        app.state.store.close()
+        app.state.runtime.close()
+
+
+def test_a_ping_needs_a_session(make_project: ProjectFactory) -> None:
+    config = make_project()
+    make_users(config, ("ana", "inspector"))
+    app = create_app(config.root, auth_required=True)
+    try:
+        assert TestClient(app).post("/api/ping").status_code == 401
+    finally:
+        app.state.store.close()
+        app.state.runtime.close()
+
+
+def test_the_local_account_is_never_swept(make_project: ProjectFactory) -> None:
+    """``--no-auth`` has no sessions at all, so every lease looks abandoned.
+
+    Without the guard in `_sweep`, a single local inspector's own first
+    heartbeat would take their batch away from them.
+    """
+    config = make_project()
+    with open_client(config, size=3) as client:
+        assert client.post("/api/ping").json() == {"holding": True, "released": 0}
+        assert client.get("/api/resume").json()["object_id"] is not None

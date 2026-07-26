@@ -2,8 +2,10 @@
 
 Nothing is allocated when a project is created or when an account is added. An
 inspector asks for a batch of N sources, works through it, and decides whether
-to take another. Whatever is left when their session ends — logout, expiry,
-idle timeout, or a server restart — goes back to the pool.
+to take another. Whatever is left when they stop working goes back to the pool:
+on logout, on a server restart, on session expiry, or — the case that covers
+closing the tab, quitting the browser and pulling the plug alike — when their
+page stops sending its heartbeat. See :func:`release_stale`.
 
 **A source is available to an inspector when** it has not yet reached the
 project's inspection target, nobody else holds it, and that inspector has not
@@ -34,7 +36,7 @@ import threading
 from dataclasses import dataclass
 from typing import Any
 
-from vi.auth import idle_since
+from vi.auth import idle_since, quiet_since
 from vi.config import ProjectConfig
 from vi.eventlog import utc_now
 
@@ -49,7 +51,9 @@ __all__ = [
     "current_batch",
     "release_all",
     "release_idle",
+    "release_stale",
     "release_user",
+    "sweep",
 ]
 
 
@@ -301,11 +305,65 @@ def release_all(conn: sqlite3.Connection) -> int:
     return int(cursor.rowcount or 0)
 
 
-def release_idle(conn: sqlite3.Connection, idle_minutes: int) -> int:
-    """Release leases held by sessions that have gone quiet.
+def release_stale(conn: sqlite3.Connection, grace_seconds: int) -> int:
+    """Release leases whose holder has stopped saying they are there.
 
-    Without this, an inspector who closes their laptop mid-batch takes those
-    sources out of circulation until their session expires days later.
+    An open page sends a heartbeat every few seconds. Closing the tab stops it —
+    and so does quitting the browser, closing the laptop, losing the network, or
+    the machine dying. A browser cannot reliably announce any of those, and the
+    events that try (``pagehide``, ``beforeunload``) also fire on an ordinary
+    reload, so acting on them would scatter a batch every time somebody pressed
+    F5. Silence is the one signal that means the same thing in every case.
+
+    The session is left alone: the inspector may well come back and is still
+    signed in, they simply are not holding work in the meantime. Only
+    :func:`release_idle` ends the session itself.
+
+    A user with **no** session row is stale by definition — the ``MAX`` over an
+    empty set is NULL, which ``COALESCE`` turns into a timestamp older than any
+    cutoff. A user with two live sessions (two browsers) keeps their lease as
+    long as *either* is still pinging.
+
+    Args:
+        conn: The runtime database.
+        grace_seconds: How long silence is tolerated before the lease drops.
+
+    Returns:
+        How many sources went back to the pool.
+    """
+    cutoff = quiet_since(grace_seconds)
+    stale = [
+        int(row["user_id"])
+        for row in conn.execute(
+            "SELECT a.user_id AS user_id FROM assignments AS a "
+            "LEFT JOIN sessions AS s ON s.user_id = a.user_id "
+            "GROUP BY a.user_id HAVING MAX(COALESCE(s.last_seen_ts, '')) < ?",
+            (cutoff,),
+        )
+    ]
+    return _release_users(conn, stale)
+
+
+def sweep(conn: sqlite3.Connection, config: ProjectConfig) -> int:
+    """Both reclaim passes, in one call so a caller cannot forget one.
+
+    Called wherever somebody is about to need work — a heartbeat, a sign-in, a
+    request for a batch — rather than from a background timer. The moments that
+    matter are exactly the moments somebody asks, and this needs no scheduler,
+    no second thread and no second connection.
+    """
+    return release_stale(conn, config.batch.lease_grace_seconds) + release_idle(
+        conn, config.batch.idle_minutes
+    )
+
+
+def release_idle(conn: sqlite3.Connection, idle_minutes: int) -> int:
+    """End sessions that have gone quiet for a long time, releasing their leases.
+
+    This is the slower, coarser pass: :func:`release_stale` has already taken the
+    lease back within seconds, and this eventually ends the session too, so a
+    machine left open on the login-adjacent page does not hold a signed-in
+    session indefinitely.
     """
     cutoff = idle_since(idle_minutes)
     stale = [
@@ -315,10 +373,18 @@ def release_idle(conn: sqlite3.Connection, idle_minutes: int) -> int:
     if not stale:
         return 0
     conn.executemany("DELETE FROM sessions WHERE user_id = ?", [(uid,) for uid in stale])
-    placeholders = ",".join("?" * len(stale))
+    return _release_users(conn, stale)
+
+
+def _release_users(conn: sqlite3.Connection, user_ids: list[int]) -> int:
+    """Drop the leases and cursors of several users at once."""
+    if not user_ids:
+        conn.commit()
+        return 0
+    placeholders = ",".join("?" * len(user_ids))
     cursor = conn.execute(
-        f"DELETE FROM assignments WHERE user_id IN ({placeholders})", stale
+        f"DELETE FROM assignments WHERE user_id IN ({placeholders})", user_ids
     )
-    conn.execute(f"DELETE FROM cursor WHERE user_id IN ({placeholders})", stale)
+    conn.execute(f"DELETE FROM cursor WHERE user_id IN ({placeholders})", user_ids)
     conn.commit()
     return int(cursor.rowcount or 0)

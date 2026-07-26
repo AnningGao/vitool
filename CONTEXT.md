@@ -27,9 +27,15 @@ vocabulary stays stable as the phases land.
 - **Batch** — the sources an inspector asks for and is handed at one time. They
   choose how many. Nothing is allocated before they ask.
 - **Lease** — an inspector's hold on the sources in their batch. It makes them
-  invisible to everyone else, and it ends when their session does — by signing
-  out, expiry, an idle timeout, or a server restart. Whatever is unfinished
+  invisible to everyone else, and it ends when they stop working — by signing
+  out, a server restart, session expiry, or going quiet. Whatever is unfinished
   returns to the pool.
+- **Heartbeat** — an open page saying its inspector is still there. Presence is
+  stated, never inferred from a farewell: closing a tab announces nothing, and
+  the browser events that come closest fire on an ordinary reload too. **Going
+  quiet** — no heartbeat for the **grace window** — is therefore what "left"
+  means, and it means the same thing for a closed tab, a shut laptop and a dead
+  machine.
 
 ## The plugin contract
 

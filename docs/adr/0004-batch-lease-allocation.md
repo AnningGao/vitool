@@ -45,6 +45,23 @@ noticing; the admin view surfaces repeatedly-skipped sources instead.
 **Any session ending releases the lease**: logout, expiry, an idle timeout, or a
 server restart. The unfinished remainder goes back to the pool.
 
+**Presence is a heartbeat, not a goodbye.** The commonest way an inspector stops
+working is closing the tab, and that sends nothing: HTTP has no "the browser is
+gone". The events that come closest — `pagehide`, `beforeunload` — fire just as
+readily on a reload, so releasing a batch on them would scatter it every time
+somebody pressed F5, and neither fires at all when the machine dies. So the open
+page states presence positively, every 20s, and `[batch] lease_grace_seconds` of
+silence ends the lease (`vi/batch.py:release_stale`). Closing a tab, quitting the
+browser, a dropped network and a power cut are then all the same event, because
+from the server they are: nobody is asking for spectra any more.
+
+The sweep runs on sign-in, on a batch request and on each heartbeat rather than
+from a background timer — those are exactly the moments somebody needs work, and
+it costs no scheduler, no second thread and no second connection. Resolving the
+session refreshes `last_seen_ts` *before* the sweep reads it, so a page can never
+evict itself. Under `--no-auth` there are no sessions at all, so the sweep is
+skipped entirely rather than treating the sole local inspector as absent.
+
 ## Consequences
 
 The pool is always an honest picture of what needs doing. There is no state in

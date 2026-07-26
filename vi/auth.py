@@ -43,6 +43,7 @@ __all__ = [
     "is_loopback",
     "is_secure_request",
     "lookup_session",
+    "quiet_since",
     "verify_password",
 ]
 
@@ -177,9 +178,19 @@ def delete_session(conn: sqlite3.Connection, token: str) -> int | None:
     return int(row["user_id"])
 
 
+def quiet_since(seconds: int) -> str:
+    """The timestamp ``seconds`` ago, in the format ``sessions`` stores.
+
+    Both staleness checks compare against ``last_seen_ts`` as a string, which is
+    only sound because every timestamp written here is UTC at second resolution:
+    same length, same offset, so lexicographic order is chronological order.
+    """
+    return (datetime.now(UTC) - timedelta(seconds=seconds)).isoformat(timespec="seconds")
+
+
 def idle_since(minutes: int) -> str:
     """The cutoff timestamp for sessions that have gone quiet."""
-    return (datetime.now(UTC) - timedelta(minutes=minutes)).isoformat(timespec="seconds")
+    return quiet_since(minutes * 60)
 
 
 def effective_scheme(scheme: str, forwarded_proto: str | None) -> str:
