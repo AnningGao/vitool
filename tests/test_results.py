@@ -183,3 +183,120 @@ def test_progress_counts_only_judgements(client: TestClient) -> None:
     assert progress["complete"] == 2
     assert progress["target"] == 1
     assert progress["users"] == 1
+
+
+# --------------------------------------------------------------------------
+# navigating by object id
+# --------------------------------------------------------------------------
+#
+# The header's "object id" box. Two numbers are easily confused here and both
+# are integers: a source's rank in the *campaign*, and its position in *this
+# inspector's batch*. The endpoint takes an id precisely so the two never have
+# to be converted by the browser, which is where they were once mixed up.
+
+
+def test_jumping_to_a_held_source_by_id(client: TestClient) -> None:
+    held = client.get("/api/me").json()["batch"]["objects"]
+    landed = client.get(f"/api/goto-id/{held[3]}").json()
+    assert landed["object_id"] == held[3]
+    assert landed["order_index"] == 3
+    # And the cursor really moved, rather than the answer being computed once.
+    assert client.get("/api/resume").json()["object_id"] == held[3]
+
+
+def test_a_batch_position_is_not_a_campaign_rank(make_project: ProjectFactory) -> None:
+    """The bug this endpoint replaces, pinned.
+
+    Ben's batch holds the campaign's *later* sources, so his batch position 0 is
+    campaign rank 3. The browser used to look an id up in the campaign listing
+    and send that rank as a position, which clamped to the end of his batch —
+    landing on a different spectrum and quietly inviting a judgement about it.
+    """
+    from vi.app import create_app
+
+    from .conftest import make_users, signed_in
+
+    config = make_project()
+    make_users(config, ("ana", "inspector"), ("ben", "inspector"))
+    app = create_app(config.root, auth_required=True)
+    try:
+        with signed_in(app, "ana", "ana", size=3), signed_in(app, "ben", "ben", size=3) as ben:
+            campaign = [o["id"] for o in ben.get("/api/objects?offset=0&limit=6").json()["objects"]]
+            his = ben.get("/api/me").json()["batch"]["objects"]
+            assert his == campaign[3:], "ben holds the later half"
+
+            landed = ben.get(f"/api/goto-id/{his[0]}").json()
+            assert landed["object_id"] == his[0]
+            assert landed["order_index"] == 0, "his first source, not his last"
+            # The old behaviour: campaign rank 3 clamped into a 3-source batch.
+            assert landed["object_id"] != his[2]
+    finally:
+        app.state.store.close()
+        app.state.runtime.close()
+
+
+def test_a_source_you_do_not_hold_is_reported_not_ignored(
+    make_project: ProjectFactory,
+) -> None:
+    """A batch is a small part of a campaign, so typing an id you are not
+    holding is the ordinary outcome and needs saying."""
+    from vi.app import create_app
+
+    from .conftest import make_users, signed_in
+
+    config = make_project()
+    make_users(config, ("ana", "inspector"), ("ben", "inspector"))
+    app = create_app(config.root, auth_required=True)
+    try:
+        with signed_in(app, "ana", "ana", size=3) as ana, signed_in(app, "ben", "ben", size=3):
+            campaign = [o["id"] for o in ana.get("/api/objects?offset=0&limit=6").json()["objects"]]
+            hers = ana.get("/api/me").json()["batch"]["objects"]
+            his = [o for o in campaign if o not in hers]
+
+            refused = ana.get(f"/api/goto-id/{his[0]}")
+            assert refused.status_code == 404
+            assert "not in your current batch" in refused.json()["detail"]
+            # ...and she did not move.
+            assert ana.get("/api/resume").json()["object_id"] == hers[0]
+    finally:
+        app.state.store.close()
+        app.state.runtime.close()
+
+
+def test_an_unknown_id_is_a_404(client: TestClient) -> None:
+    assert client.get("/api/goto-id/no-such-object").status_code == 404
+
+
+def test_every_url_the_browser_requests_is_one_the_server_serves() -> None:
+    """The two halves are written in different languages and never type-checked
+    against each other.
+
+    A client calling an endpoint that does not exist fails only when a user
+    happens to take that path — which is how the "object id" box came to be
+    broken without anyone noticing. Comparing the sets is cheap and catches a
+    rename on either side immediately.
+    """
+    import re
+    from pathlib import Path
+
+    static = Path(__file__).parents[1] / "vi" / "static"
+    wanted: set[str] = set()
+    for source in sorted(static.glob("*.js")):
+        for raw in re.findall(r"['\"`](/api/[^'\"`\s]*)", source.read_text()):
+            path = re.sub(r"\$\{[^}]*\}", "{}", raw).split("?")[0].rstrip("/")
+            wanted.add(path)
+
+    from vi.api.admin import router as admin_router
+    from vi.api.objects import router as objects_router
+    from vi.api.results import router as results_router
+    from vi.api.session import router as session_router
+
+    served = {
+        re.sub(r"\{[^}]*\}", "{}", route.path).rstrip("/")
+        for router in (session_router, objects_router, results_router, admin_router)
+        for route in router.routes
+    }
+
+    assert len(wanted) > 10, f"the scan found almost nothing ({wanted}) — the regex has rotted"
+    missing = wanted - served
+    assert not missing, f"the browser calls endpoints that do not exist: {sorted(missing)}"

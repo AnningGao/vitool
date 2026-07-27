@@ -9,8 +9,15 @@ from fastapi import APIRouter, Body, HTTPException, Request, Response
 
 from vi import batch
 from vi.api.deps import current_user, get_store
-from vi.auth import COOKIE_NAME, create_session, delete_session, is_secure_request
+from vi.auth import (
+    COOKIE_NAME,
+    client_address,
+    create_session,
+    delete_session,
+    is_secure_request,
+)
 from vi.auth import verify_password as check_password
+from vi.ratelimit import RateLimiter
 
 router = APIRouter(prefix="/api")
 
@@ -19,6 +26,14 @@ BODY = Body(...)
 # Paid on every failed login so that a wrong password and an unknown account
 # take the same time as well as returning the same message.
 _FAILURE_DELAY_S = 0.25
+
+
+def _caller(request: Request) -> str:
+    """Who to hold responsible for a sign-in attempt."""
+    return client_address(
+        request.client.host if request.client else None,
+        request.headers.get("x-forwarded-for"),
+    )
 
 
 def _sweep(request: Request) -> int:
@@ -65,9 +80,27 @@ def login(request: Request, response: Response, body: dict[str, Any] = BODY) -> 
     name = str(body.get("name", "")).strip()
     password = str(body.get("password", ""))
 
+    # Before anything expensive. A refused attempt must cost a dictionary
+    # lookup, not the 64 MiB and 70 ms that verifying a password costs — that
+    # asymmetry is what stops the login form being a way to kill the server.
+    limiter: RateLimiter = request.app.state.login_limiter
+    caller = _caller(request)
+    wait = limiter.retry_after(caller)
+    if wait > 0:
+        raise HTTPException(
+            status_code=429,
+            detail="too many sign-in attempts; wait a minute and try again",
+            headers={"Retry-After": str(max(1, int(wait + 0.5)))},
+        )
+
     if not check_password(password, store.password_hash(name)):
+        limiter.record_failure(caller)
         time.sleep(_FAILURE_DELAY_S)
         raise HTTPException(status_code=401, detail="incorrect username or password")
+    # Only a completed sign-in clears the count, so a correct password guessed
+    # during a block does not lift it: the block is on the *address*, and an
+    # attacker holding one is exactly who must not be let through.
+    limiter.reset(caller)
 
     user = store.user(name)
     # Before allocating, not after: sources abandoned by whoever left last

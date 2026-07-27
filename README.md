@@ -294,6 +294,38 @@ export. `vi adduser` is safe to run against a running server: nothing is
 allocated at account creation, so the new inspector simply starts appearing in
 the pool, with no restart.
 
+Passwords are hashed with argon2 and never stored or logged in the clear.
+
+**Sign-in attempts are rate limited.** Five wrong passwords from one address
+buys a minute of refusal, which turns unlimited guessing into about five tries a
+minute — the difference between a password being guessable and not. Tune it if
+you need to:
+
+```toml
+[auth]
+session_days          = 7    # how long a sign-in lasts
+login_attempts        = 5    # wrong passwords tolerated per address...
+login_window_seconds  = 60   # ...within this long
+```
+
+Two details worth knowing, because they are the difference between a limit that
+works and one that looks like it does:
+
+* The refusal is decided **before** the password is hashed. Verifying costs
+  64 MiB and about 70 ms by design — that is what makes a stolen hash expensive
+  to crack — so a limiter that hashed first would leave the login form usable as
+  a way to exhaust the machine's memory. Concurrent verifications are capped as
+  well, so even a flood from many addresses cannot.
+* The count is kept **per address, not per account**. Locking an account after N
+  failures sounds stricter and is worse: anyone who knew an inspector's name
+  could lock them out at will. Rate-limiting the source, and choosing passwords
+  that survive a few guesses a minute, is the better pair.
+
+Behind Caddy this depends on `X-Forwarded-For`, which `deploy/Caddyfile` sets —
+without it every request looks like it comes from `127.0.0.1` and one person
+guessing would lock out everybody. The header is believed only when the request
+arrives from loopback, i.e. from your own proxy.
+
 ### How work is handed out
 
 Nothing is allocated when a project is created or when an account is added. A
@@ -725,7 +757,12 @@ nobody is working, or accept a small interruption.
 | `←` `→` | nudge the selected marker one pixel (`shift` for ten) |
 | `g` | select the next line group |
 | `[` `]` | previous / next object |
+| object id box | jump to a source you hold, by identifier |
 | per-project | the form's own `shortcut` keys |
+
+The object-id box searches **your current batch**, not the whole campaign —
+those are the only sources you can move to. Typing an id you are not holding
+says so rather than doing nothing.
 
 ---
 

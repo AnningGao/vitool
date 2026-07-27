@@ -24,6 +24,7 @@ from vi.api.session import router as session_router
 from vi.config import ProjectConfig, load_project
 from vi.plugin import ProjectRuntime
 from vi.prefetch import Prefetcher
+from vi.ratelimit import RateLimiter
 from vi.store import LOCAL_USER, RuntimeStore
 
 __all__ = ["StartupError", "create_app", "validate_project"]
@@ -167,6 +168,10 @@ def create_app(project_dir: str | Path, *, auth_required: bool = False) -> FastA
     app.state.auth_required = auth_required
     app.state.local_user = LOCAL_USER
     app.state.prefetcher = Prefetcher(runtime, depth=5)
+    app.state.login_limiter = RateLimiter(
+        max_attempts=config.auth.login_attempts,
+        window_seconds=config.auth.login_window_seconds,
+    )
     app.include_router(session_router)
     app.include_router(objects_router)
     app.include_router(results_router)

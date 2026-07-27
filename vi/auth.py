@@ -22,6 +22,7 @@ import hashlib
 import ipaddress
 import secrets
 import sqlite3
+import threading
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING
@@ -36,6 +37,7 @@ __all__ = [
     "COOKIE_NAME",
     "AuthError",
     "Session",
+    "client_address",
     "create_session",
     "delete_session",
     "effective_scheme",
@@ -86,12 +88,27 @@ def hash_password(password: str) -> str:
     return _hasher.hash(password)
 
 
+# argon2 is configured to need 64 MiB per verification, which is what makes a
+# stolen hash expensive to crack. FastAPI runs synchronous endpoints in a thread
+# pool of 40, so without a bound, 40 simultaneous login attempts would ask for
+# 2.5 GB at once and the kernel would kill the server on a small VPS. Two at a
+# time caps the cost at 128 MiB; legitimate sign-ins queue for a few tens of
+# milliseconds, which nobody perceives.
+_MAX_CONCURRENT_VERIFICATIONS = 2
+_verification_slots = threading.BoundedSemaphore(_MAX_CONCURRENT_VERIFICATIONS)
+
+
 def verify_password(password: str, encoded: str) -> bool:
     """Check a password against a stored hash.
 
     An account with an empty hash — the implicit ``local`` account of a
     ``--no-auth`` project — can never be logged into. That is deliberate: an
     account nobody set a password for should not be reachable over the network.
+
+    Concurrent verifications are capped, so the memory argon2 needs cannot be
+    turned into a way to kill the process. Callers should still refuse obvious
+    floods before reaching here — waiting for a slot is cheaper than hashing,
+    but not free.
 
     Args:
         password: What was typed.
@@ -100,11 +117,43 @@ def verify_password(password: str, encoded: str) -> bool:
     Returns:
         Whether they match. Always does the same work either way.
     """
-    try:
-        _hasher.verify(encoded or _DUMMY_HASH, password)
-    except (VerifyMismatchError, VerificationError, InvalidHashError):
-        return False
-    return bool(encoded)
+    with _verification_slots:
+        try:
+            _hasher.verify(encoded or _DUMMY_HASH, password)
+        except (VerifyMismatchError, VerificationError, InvalidHashError):
+            return False
+        return bool(encoded)
+
+
+def client_address(peer: str | None, forwarded_for: str | None) -> str:
+    """The address to hold responsible for a request, for rate limiting.
+
+    Behind Caddy every request arrives from 127.0.0.1, so rate limiting on the
+    peer address would treat the entire internet as one client and lock out
+    everybody the moment anyone guessed wrong. ``X-Forwarded-For`` is what the
+    proxy uses to name the real client.
+
+    The header is only believed when the request actually came from loopback —
+    that is, from our own proxy. A request arriving directly from elsewhere can
+    claim anything, and believing it would let an attacker pick a fresh identity
+    per guess and never be limited at all.
+
+    The **last** entry is taken, not the first: a proxy appends the peer it saw
+    to whatever the client sent, so anything a client forged sits to the left of
+    the one entry the proxy vouches for.
+
+    Args:
+        peer: The immediate connection's address (``request.client.host``).
+        forwarded_for: The ``X-Forwarded-For`` header, if any.
+
+    Returns:
+        An address to key a limiter on. Never empty.
+    """
+    if forwarded_for and is_loopback(peer or ""):
+        hops = [hop.strip() for hop in forwarded_for.split(",") if hop.strip()]
+        if hops:
+            return hops[-1]
+    return peer or "unknown"
 
 
 def _token_hash(token: str) -> str:
@@ -218,9 +267,14 @@ def is_secure_request(scheme: str, forwarded_proto: str | None = None) -> bool:
 
 
 def is_loopback(host: str) -> bool:
-    """Whether a host header names this machine. Used to bound ``--no-auth``."""
+    """Whether a host names this machine — a bind address, or a request's peer.
+
+    ``testserver`` and ``testclient`` are what Starlette's test client calls the
+    two ends of an in-process request; treating them as local is what lets the
+    proxy-header handling be tested at all.
+    """
     hostname = host.split(":")[0]
-    if hostname in ("localhost", "testserver", ""):
+    if hostname in ("localhost", "testserver", "testclient", ""):
         return True
     try:
         return ipaddress.ip_address(hostname).is_loopback

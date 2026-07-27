@@ -27,7 +27,6 @@ def test_project_endpoint_describes_the_campaign(client: TestClient) -> None:
     body = client.get("/api/project").json()
     assert body["name"] == "t"
     assert body["count"] == 6
-    assert body["phase"] == 3
     assert body["user"] == "local"
     assert body["progress"]["objects"] == 6
     assert [f["name"] for f in body["form"]] == ["quality", "z_vi"]

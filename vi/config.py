@@ -153,9 +153,17 @@ class AuthConfig:
     Attributes:
         session_days: How long a session lasts before it must be renewed by
             logging in again.
+        login_attempts: Wrong passwords tolerated from one address inside
+            ``login_window_seconds`` before further attempts are refused
+            outright. The refusal is decided before any password hashing, so it
+            bounds both guessing and the CPU a stranger can spend.
+        login_window_seconds: How long a failed attempt is held against an
+            address.
     """
 
     session_days: int = 7
+    login_attempts: int = 5
+    login_window_seconds: int = 60
 
 
 @dataclass(frozen=True)
@@ -382,11 +390,24 @@ def _parse_batch(table: dict[str, Any]) -> BatchConfig:
 
 
 def _parse_auth(table: dict[str, Any]) -> AuthConfig:
-    _require_keys(table, allowed={"session_days"}, required=set(), where="[auth]")
-    days = table.get("session_days", 7)
-    if not isinstance(days, int) or isinstance(days, bool) or days < 1:
-        raise ConfigError(f"[auth] session_days must be a positive integer, got {days!r}")
-    return AuthConfig(session_days=days)
+    _require_keys(
+        table,
+        allowed={"session_days", "login_attempts", "login_window_seconds"},
+        required=set(),
+        where="[auth]",
+    )
+
+    def positive(key: str, default: int) -> int:
+        value = table.get(key, default)
+        if not isinstance(value, int) or isinstance(value, bool) or value < 1:
+            raise ConfigError(f"[auth] {key} must be a positive integer, got {value!r}")
+        return value
+
+    return AuthConfig(
+        session_days=positive("session_days", 7),
+        login_attempts=positive("login_attempts", 5),
+        login_window_seconds=positive("login_window_seconds", 60),
+    )
 
 
 def _parse_store(table: dict[str, Any], root: Path) -> StoreConfig:

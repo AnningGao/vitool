@@ -292,7 +292,26 @@ Run `sudo ./deploy/install.sh --domain <yours> --project <yours>` first.
           log comes back whole. This is the step that saves work in a real
           recovery, and the one nobody thinks to practise.
 
-29. **Adding an inspector mid-campaign.** With people working:
+29. **Guessing is refused.** From the login page, with a real account name:
+    - [ ] Five wrong passwords in a row; the sixth says *too many sign-in
+          attempts* rather than *incorrect username or password*.
+    - [ ] The **correct** password, immediately after, is still refused — the
+          block is on where the attempt came from, not on whether it guessed
+          right.
+    - [ ] Wait a minute; the correct password now works.
+    - [ ] From a second machine on a different network, sign in normally
+          **while the first is blocked**. One person guessing must never lock
+          out everybody — if it does, `X-Forwarded-For` is not reaching the
+          application and every visitor looks like `127.0.0.1`.
+
+30. **The object-id box.** Mid-batch, with the batch view open to read ids from:
+    - [ ] Typing an id you hold jumps to that source — check the spectrum
+          changes to the right one, not merely that it moves.
+    - [ ] Typing an id you do **not** hold (take one from a colleague's batch)
+          says *not in your batch* and leaves you where you were.
+    - [ ] Typing nonsense does the same rather than failing silently.
+
+31. **Adding an inspector mid-campaign.** With people working:
     - [ ] `vi adduser cara ...` succeeds without a restart.
     - [ ] Cara signs in and is given a batch disjoint from everyone else's.
     - [ ] Nobody working at the time noticed anything.

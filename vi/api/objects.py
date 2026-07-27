@@ -73,7 +73,6 @@ def get_project(request: Request) -> dict[str, Any]:
             "size": runtime_config.batch.size,
             "max": runtime_config.batch.max,
         },
-        "phase": 3,
     }
 
 

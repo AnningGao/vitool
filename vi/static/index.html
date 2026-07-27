@@ -224,6 +224,7 @@
   .vi-actions { display: flex; align-items: center; gap: 10px; margin-top: 12px; }
   button.primary { border-color: var(--accent); background: var(--accent); color: #fff; }
   button.primary:hover:not(:disabled) { background: #17497f; color: #fff; }
+  .goto-note { color: #a15c00; font-size: 12px; }
   .submit-note { color: var(--muted); font-size: 13px; }
   .submit-note.warn { color: #a15c00; }
 
@@ -315,6 +316,7 @@
   <button id="next" title="Next object (])">next &rarr;</button>
   <span class="insp" id="insp"></span>
   <input type="text" id="goto" placeholder="object id" spellcheck="false">
+  <span class="goto-note" id="goto-note"></span>
   <span class="spacer"></span>
   <button id="overview" title="Show every source in this batch (b)">batch view</button>
   <span class="batch" id="batch-progress"></span>

@@ -612,12 +612,26 @@ function onKeyDown(event) {
   }
 }
 
+/**
+ * Jump to a source by the id typed in the header box.
+ *
+ * The server resolves the id, because only it knows where that source sits in
+ * *this* inspector's batch. An earlier version fetched the whole campaign and
+ * used the object's campaign rank as a batch position — two different numbers
+ * that happen to have the same type, so it landed somewhere plausible and wrong.
+ */
 async function gotoId(objectId) {
+  const note = el('goto-note');
+  note.textContent = '';
   if (!objectId) return;
-  const page = await request(`/api/objects?offset=0&limit=100000`);
-  const found = page.objects.find((o) => o.id === objectId);
-  if (!found) return;
-  await go(await request(`/api/goto/${found.order_index}`));
+  try {
+    await go(await request(`/api/goto-id/${encodeURIComponent(objectId)}`));
+    el('goto').value = '';
+  } catch (err) {
+    if (err.status !== 404) throw err;
+    // Not held is the ordinary outcome — a batch is a small part of a campaign.
+    note.textContent = 'not in your batch';
+  }
 }
 
 // --------------------------------------------------------------------------

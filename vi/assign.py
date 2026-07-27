@@ -24,6 +24,7 @@ __all__ = [
     "get_cursor",
     "inspections_done",
     "object_at",
+    "position_of",
     "set_cursor",
 ]
 
@@ -43,6 +44,21 @@ def object_at(conn: sqlite3.Connection, user_id: int, order_index: int) -> str |
         (user_id, order_index),
     ).fetchone()
     return str(row["object_id"]) if row else None
+
+
+def position_of(conn: sqlite3.Connection, user_id: int, object_id: str) -> int | None:
+    """Where a source sits in this inspector's batch, or None if they lack it.
+
+    The inverse of :func:`object_at`, and the reason "go to object id" needs a
+    server round trip at all: positions here are **within a batch**, while the
+    identifier an inspector types is a campaign-wide name. Only the assignment
+    table knows how to get from one to the other, and only for this user.
+    """
+    row = conn.execute(
+        "SELECT order_index FROM assignments WHERE user_id = ? AND object_id = ?",
+        (user_id, object_id),
+    ).fetchone()
+    return int(row["order_index"]) if row else None
 
 
 def get_cursor(conn: sqlite3.Connection, user_id: int) -> int:

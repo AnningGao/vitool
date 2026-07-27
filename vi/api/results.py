@@ -12,6 +12,7 @@ from typing import Any
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Request
 
+from vi import assign
 from vi.api.deps import current_user, get_store
 from vi.config import FormField
 from vi.plugin import ProjectRuntime
@@ -72,6 +73,32 @@ def goto(order_index: int, request: Request) -> dict[str, Any]:
     user = _user(request)
     store = _store(request)
     return _position(request, user, store.record_cursor(user, order_index))
+
+
+@router.get("/goto-id/{object_id}")
+def goto_id(object_id: str, request: Request) -> dict[str, Any]:
+    """Jump to a source by the identifier an inspector typed.
+
+    Separate from :func:`goto` because the two take different things that both
+    look like numbers. A position is an offset **into this inspector's batch**;
+    an object id is a campaign-wide name. Passing one where the other is
+    expected lands somewhere plausible and wrong, which is precisely the bug
+    this endpoint replaces.
+
+    Raises:
+        HTTPException: 404 if this inspector is not holding that source — the
+            ordinary case, since a batch is a small part of a campaign, and
+            worth saying rather than silently doing nothing.
+    """
+    user = _user(request)
+    store = _store(request)
+    position = assign.position_of(store.conn, user.id, object_id)
+    if position is None:
+        raise HTTPException(
+            status_code=404,
+            detail=f"{object_id} is not in your current batch",
+        )
+    return _position(request, user, store.record_cursor(user, position))
 
 
 def _step(request: Request, delta: int) -> dict[str, Any]:

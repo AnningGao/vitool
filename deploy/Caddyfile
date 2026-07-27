@@ -24,7 +24,17 @@
 	# check removes the only backend and every request becomes a 502 — turning
 	# "the server is briefly busy" into "the site is down". /healthz is there
 	# for you and for an uptime monitor, not for Caddy.
-	reverse_proxy 127.0.0.1:8000
+	reverse_proxy 127.0.0.1:8000 {
+		# Every request reaches vitool from 127.0.0.1, so this header is the
+		# only way it can tell one visitor from another — which it needs in
+		# order to rate-limit sign-in attempts per client rather than treating
+		# the whole internet as one.
+		#
+		# Set rather than appended: Caddy would otherwise add its view to
+		# whatever the client claimed, leaving vitool to work out which hop to
+		# believe. One hop, written here, is easier to be sure about.
+		header_up X-Forwarded-For {remote_host}
+	}
 
 	header {
 		# Tell browsers to refuse plain HTTP for this domain from now on.
