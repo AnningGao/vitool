@@ -4,8 +4,10 @@ Glossary of project terms. Definitions only — no implementation details. See
 [README.md](README.md) for how to run things and [docs/adr/](docs/adr/) for the
 decisions behind them.
 
-Terms belonging to later build phases are defined here already, so the
-vocabulary stays stable as the phases land.
+These words are used in exactly this sense throughout the code, the tests and
+the interface. Where a term is easily confused with a near neighbour — a *skip*
+and a *judgement*, a *batch* and a *lease* — the definition says what the
+distinction is for.
 
 ## The data being inspected
 
@@ -80,7 +82,7 @@ vocabulary stays stable as the phases land.
   live position, so dragging the line to a spectral feature fills the field in
   and nothing is transcribed by hand.
 
-## The record (Phases 2 and 3)
+## The record
 
 - **Inspector** — a person who judges objects. **Manager** — a person who may
   additionally see, compare, revert and export everyone's records. Both work

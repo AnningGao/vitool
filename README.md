@@ -4,15 +4,16 @@ A general-purpose tool for collaborative visual inspection of one-dimensional
 astronomical spectra. Several inspectors work through the same dataset from
 their own browsers; every judgement is attributable, resumable and auditable.
 
-**Status: complete, all four phases.** Accounts and logins, work handed out in
-batches on request, an append-only event log, undo, a manager's view with revert
-and export, and a one-command deployment to a public server.
+You write two small Python files saying how to load a spectrum and how to plot
+it. vitool turns that into a web application: inspectors sign in, are handed a
+batch of sources to work through, drag redshift-locked line groups onto features,
+and record a judgement per object. Every judgement lands in an append-only log
+that can rebuild the whole database from scratch.
 
-**→ [Deploying on a server](#deploying-on-a-server)** if you want inspectors to
-reach this by typing an address into a browser.
-
-See [Build phases](#build-phases) and [demand.md](demand.md), the authoritative
-specification.
+* **[Quickstart](#quickstart)** — a running server on synthetic data, from scratch.
+* **[Writing a project](#writing-a-project)** — pointing it at your own spectra.
+* **[Deploying on a server](#deploying-on-a-server)** — so inspectors reach it by
+  typing an address into a browser.
 
 ---
 
@@ -418,7 +419,7 @@ path = "var/index.sqlite"
 [plot]                           # y-axis scaling; see Spike clipping below
 clip_outliers = true
 
-[[form.fields]]                  # parsed and validated now; rendered in Phase 2
+[[form.fields]]                  # one field of the annotation form
 name     = "quality"
 type     = "radio"               # radio | number | text | checkbox
 options  = ["good", "uncertain", "bad"]
@@ -553,8 +554,9 @@ sudo systemctl enable --now vi
 
 ### 4. Create the accounts
 
-There is no sign-up page: accounts are made at a shell prompt, on purpose
-(§2 of [demand.md](demand.md)). You will be asked for each password twice.
+There is no sign-up page: accounts are made at a shell prompt, on purpose, and
+there is no way to become a manager except by someone with shell access saying
+so. You will be asked for each password twice.
 
 ```bash
 cd /srv/vitool
@@ -749,20 +751,12 @@ reload.
 
 ---
 
-## Build phases
+## Further reading
 
-| Phase | Contents | Status |
-|---|---|---|
-| 1 | Index, serve, plot, zoom, draggable lines and redshift-locked line groups with live readouts | **done** |
-| 2 | Annotation form, keyboard shortcuts, append-only event log, `vi rebuild`, cursor, undo, prefetch | **done** |
-| 3 | Accounts, argon2 and session cookies, batch allocation, admin view, revert, export | **done** |
-| 4 | Caddy, systemd, Litestream, one-command install, VPS setup guide | **done** |
-
-Phase 3 changed how work is allocated, replacing Phase 2's static deal. One
-Phase 2 promise is deliberately gone with it: a restart no longer resumes at
-exactly the object you were on, because a restart releases leases. Your answers
-survive; the unfinished batch does not.
-
-See [VERIFY.md](VERIFY.md) for the manual acceptance pass,
-[CONTEXT.md](CONTEXT.md) for the project's vocabulary, and
-[docs/adr/](docs/adr/) for the decisions that would otherwise be puzzling.
+| Document | What it is for |
+|---|---|
+| [CONTEXT.md](CONTEXT.md) | The project's vocabulary — what *pool*, *batch*, *lease*, *judgement* and *skip* precisely mean. Read this before changing allocation or the record. |
+| [VERIFY.md](VERIFY.md) | The manual acceptance pass, covering what a test cannot: that dragging feels instantaneous, that the plot is legible, that a deployed server really is encrypted. |
+| [docs/adr/](docs/adr/) | Why the surprising decisions are the way they are — client-owned view state, the serialized plugin thread, the log being the record, batch leases, and the two-part backup. |
+| [demand.md](demand.md) | The original specification this was built to. |
+| [`vi/spec.py`](vi/spec.py) | The plotter contract, field by field. |
