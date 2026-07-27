@@ -15,6 +15,8 @@ first deployment actually demands, so there is a short primer at the end.
 | `glob ... matched no files` | The `glob` in `[data]` is wrong. It is relative to the project directory unless it starts with `/`. |
 | `vitool index` reports the wrong number of objects | `table_hdu` is not the HDU whose rows are objects, or `id_column` is wrong. Everything downstream inherits this error — fix it before inspecting anything. |
 | `vitool serve` refuses to start, with a traceback | The startup self-check ran your `loader.py`/`plotter.py` on the first object and it raised. The traceback is the real error. |
+| `[Errno 98] ... address already in use` | Something else is on that port — common on a shared login node. `ss -ltn` shows what is taken; `--port N` picks another. |
+| Tunnelling to a login node, browser says **connection refused** | Either the port is wrong, or you are on a *different login node* from the server. Run `hostname` where the server is and SSH to that name, not the round-robin alias. See [deploying](deploying.md#the-trap-which-login-node). |
 | `unknown key 'meta_colums' in [data]` | A typo. Validation is strict on purpose: a silently ignored key costs a day of inspection. |
 | `shortcut '1' is reserved by the plot` | A form shortcut collides with a plot key (`r y c g u s b [ ] Enter`). Pick another. |
 | A traceback appears **in the browser** instead of a plot | Your plotting code raised for that particular object. The server is fine; click *skip to next object*. The traceback is in the terminal too. |

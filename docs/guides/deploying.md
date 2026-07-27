@@ -15,18 +15,101 @@ like, so you can tell a step that succeeded from one that quietly did not.
 
 If everyone who will inspect has an account on the same HPC system as the data,
 you may not. Run the server on a login node bound to `127.0.0.1` and have each
-person forward the port:
-
-```bash
-ssh -L 8000:127.0.0.1:8000 you@hpc-login-node
-```
-
-Then they open `http://127.0.0.1:8000` on their own machine. VS Code does this
-forwarding automatically. No domain, no certificate, no rented server, and the
+person forward the port. No domain, no certificate, no rented server, and the
 data never leaves the cluster.
 
-Deploy properly when: inspectors are at other institutions, or have no account on
-your system, or you are tired of explaining SSH tunnels to collaborators.
+```bash
+# on the login node
+vitool serve --project ~/campaigns/mycampaign --port 8000
+
+# on each inspector's own machine
+ssh -L 8000:127.0.0.1:8000 you@login01.hpc.example.edu
+```
+
+Then they open <http://127.0.0.1:8000>. VS Code sets up this forwarding
+automatically when you run a server inside a remote session.
+
+### Choosing a port on a shared machine
+
+A login node is shared, so **port 8000 may already be taken** — by a colleague,
+or by you in another window. Only one program can listen on a port at a time, and
+vitool says so plainly rather than starting broken:
+
+```
+ERROR:    [Errno 98] error while attempting to bind on address
+          ('127.0.0.1', 8000): address already in use
+```
+
+Pick another with `--port`. Anything from 1024 to 65535 that nobody else is
+using; a memorable number in the 8000–9000 range is conventional.
+
+To see what is already taken on that node:
+
+```bash
+ss -ltn                  # every port being listened on
+ss -ltn | grep :8000     # just the one you had in mind
+```
+
+**The two ends of the tunnel are independent**, which is the part that trips
+people up. In `ssh -L A:127.0.0.1:B`:
+
+* **`B`** is the port vitool is listening on. Everyone must use the same one,
+  because it names the one running server.
+* **`A`** is the port on the inspector's own laptop, and is **theirs to choose**.
+  If they already have something on 8000 locally, they pick anything else — the
+  server neither knows nor cares.
+
+```bash
+# vitool is on 8642 on the login node; this inspector prefers 9000 locally
+ssh -L 9000:127.0.0.1:8642 ana@login01.hpc.example.edu
+# ...then opens http://127.0.0.1:9000
+```
+
+So one inspector can browse on `http://127.0.0.1:9000` and another on
+`http://127.0.0.1:8080`, both talking to the same server.
+
+### The trap: which login node
+
+Clusters usually have several login nodes behind one name. `ssh you@cluster`
+may land you on `login01` today and `login02` tomorrow — and your tunnel will
+find nothing, because the server is on the other machine. The symptom is a
+browser that says the connection was refused, with no error anywhere on the
+cluster.
+
+Note the actual node you started the server on:
+
+```bash
+hostname
+```
+
+```
+login01.hpc.example.edu
+```
+
+and have everyone SSH to **that name specifically**, not the round-robin alias.
+
+### Keep it on `127.0.0.1`
+
+It is tempting to bind the login node's public interface (`--host 0.0.0.0`) so
+nobody needs a tunnel. Do not, for a shared campaign:
+
+* the connection would be plain HTTP, so **every password crosses the cluster
+  network in the clear**;
+* anyone with an account on the cluster could reach the page.
+
+The tunnel is doing real work — SSH is the encryption you would otherwise need a
+certificate for. If you want to drop the tunnel, that is what the rest of this
+guide is for.
+
+One more thing to check: some sites kill long-running processes on login nodes,
+or limit how much CPU one may use. vitool is idle between requests, but it is
+worth knowing your site's policy before leaving it running for a week.
+
+### When to deploy properly instead
+
+Inspectors at other institutions, or with no account on your system; or you are
+tired of explaining SSH tunnels to collaborators; or you want the campaign
+reachable from a phone at a conference.
 
 ---
 
