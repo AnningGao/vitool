@@ -5,7 +5,7 @@ parsers, and the readout interpolation:
 
 ```bash
 conda activate vitool
-pytest -q          # 307 tests, JavaScript suites included via node
+pytest -q          # 357 tests, JavaScript suites included via node
 ruff check . && mypy
 ```
 
@@ -237,6 +237,62 @@ vi serve --project projects/desi --port 8000
     - [ ] Watch the network panel: one `POST /api/ping` every 20s, and nothing
           else while you pan and zoom.
 
-## Not yet
+## Phase 4 — the deployed server
 
-No Caddy, systemd or Litestream — Phase 4.
+Everything here needs a real VPS, a real domain and a real bucket, which is why
+none of it is covered by the test suite. The suite checks that the deployment
+files are internally consistent; only this pass checks that they work.
+
+Run `sudo ./deploy/install.sh --domain <yours> --project <yours>` first.
+
+23. **It is reachable, and it is really encrypted.**
+    - [ ] `https://vi.example.org` loads the login form with a padlock and no
+          warning.
+    - [ ] `http://vi.example.org` redirects to HTTPS rather than serving.
+    - [ ] `curl https://vi.example.org/healthz` returns `{"status":"ok"}`.
+    - [ ] From your laptop, `curl http://<server-ip>:8000/` **fails**. The
+          application must be unreachable except through Caddy.
+    - [ ] `sudo ufw status` lists only SSH, 80 and 443.
+
+24. **The certificate renews itself.** Nothing to do now, but confirm the
+    machinery exists:
+    - [ ] `journalctl -u caddy | grep -i certificate` shows it was obtained.
+    - [ ] `sudo caddy validate --config /etc/caddy/Caddyfile` passes.
+
+25. **It survives the machine.**
+    - [ ] `sudo reboot`; when it comes back, the site is up with no
+          intervention. This is the whole reason systemd is involved.
+    - [ ] `systemctl status vi` shows `enabled`, not just `active`.
+
+26. **Two inspectors, over the public address.** The Phase 3 acceptance again,
+    but through the real thing: two people, two machines, two networks.
+    - [ ] Their batches are disjoint, and neither sees the other's answers.
+    - [ ] Close one inspector's tab; within `lease_grace_seconds` the other can
+          be given those sources.
+    - [ ] `sudo systemctl restart vi` — both are signed out and their unfinished
+          batches return to the pool, as designed (ADR 0004). Their **recorded
+          answers are still there** when they sign back in. Check that
+          explicitly; it is the promise that matters.
+
+27. **Backups are actually running.**
+    - [ ] `systemctl list-timers vi-backup.timer` shows a next run.
+    - [ ] `journalctl -u vi-backup.service -n 20` ends without errors.
+    - [ ] `litestream snapshots .../var/vi.sqlite` lists at least one.
+    - [ ] Record a judgement, wait a minute, and confirm the object storage copy
+          of `events.jsonl` grew.
+
+28. **Rehearse a restore.** The only way to know a backup works is to have used
+    one. Do this into a scratch directory, never over the live campaign.
+    - [ ] Fetch `events.jsonl` and `litestream restore` the database into
+          `/tmp/drill/`.
+    - [ ] `vi rebuild --project ... --into /tmp/drill/check.sqlite` and confirm
+          the judgement counts match what the admin view reports.
+    - [ ] Truncate the copied log by a couple of lines to simulate the database
+          being ahead, run `vi rebuild-log --db ... --out ...`, and confirm the
+          log comes back whole. This is the step that saves work in a real
+          recovery, and the one nobody thinks to practise.
+
+29. **Adding an inspector mid-campaign.** With people working:
+    - [ ] `vi adduser cara ...` succeeds without a restart.
+    - [ ] Cara signs in and is given a batch disjoint from everyone else's.
+    - [ ] Nobody working at the time noticed anything.

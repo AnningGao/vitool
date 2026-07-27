@@ -1,0 +1,51 @@
+# Copy events.jsonl — the actual record — to object storage.
+#
+# Litestream handles vi.sqlite. This handles the file that matters more:
+# events.jsonl is the source of truth (docs/adr/0003), and Litestream cannot
+# replicate it because it is not a SQLite database.
+#
+# Why a plain file copy is a legitimate backup here: the log is append-only, so
+# any complete prefix of it is a valid log. A copy that catches the file
+# mid-append is still a correct record of everything up to that point.
+#
+# Two steps rather than one, deliberately:
+#
+#   1. Snapshot under flock --shared. This is the same lock EventLog.append
+#      takes (vi/eventlog.py), so the snapshot can never contain a half-written
+#      line. A local copy takes milliseconds.
+#   2. Upload the snapshot with no lock held. Uploading under the lock would
+#      block every inspector's submit for as long as the network took.
+#
+# Install to /etc/systemd/system/, with /etc/vitool/backup.env (mode 600):
+#
+#   BUCKET=your-bucket-name
+#   S3_ENDPOINT=https://s3.us-west-002.backblazeb2.com
+#   AWS_ACCESS_KEY_ID=...
+#   AWS_SECRET_ACCESS_KEY=...
+#
+#   systemctl enable --now vi-backup.timer
+#   systemctl start vi-backup.service   # run once now, to prove it works
+#   journalctl -u vi-backup.service -n 20
+
+[Unit]
+Description=Back up the vitool event log to object storage
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=vi
+Group=vi
+PrivateTmp=true
+EnvironmentFile=/etc/vitool/backup.env
+
+ExecStart=/usr/bin/flock --shared /srv/vitool/projects/@PROJECT@/var/events.jsonl \
+    /bin/cp /srv/vitool/projects/@PROJECT@/var/events.jsonl /tmp/events.jsonl.snapshot
+
+ExecStart=/usr/bin/aws s3 cp /tmp/events.jsonl.snapshot \
+    s3://${BUCKET}/@PROJECT@/events.jsonl \
+    --endpoint-url ${S3_ENDPOINT}
+
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true

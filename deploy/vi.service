@@ -1,0 +1,63 @@
+# systemd unit for vitool.
+#
+# systemd is what starts the server, restarts it if it crashes, and brings it
+# back after a reboot. Install with deploy/install.sh, which substitutes the
+# @PROJECT@ placeholder; or copy it to /etc/systemd/system/vi.service by hand
+# and edit that line yourself.
+#
+#   systemctl daemon-reload
+#   systemctl enable --now vi
+#   systemctl status vi
+#
+# NOTE FOR WHOEVER RESTARTS THIS: a restart returns every in-flight batch to the
+# pool (docs/adr/0004). Inspectors lose their place, though never their recorded
+# answers. Tell them first, or restart when nobody is working.
+
+[Unit]
+Description=vitool — collaborative visual inspection of 1D spectra
+Documentation=https://github.com/your-org/vitool
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=vi
+Group=vi
+WorkingDirectory=/srv/vitool
+
+# --host 127.0.0.1 is not a default worth overriding: it means the application
+# is reachable only from this machine, so the only way in from outside is
+# through Caddy, which is the thing holding the certificate. Binding 0.0.0.0
+# here would publish an unencrypted copy of the service on port 8000.
+ExecStart=/srv/vitool/.venv/bin/vi serve \
+    --project /srv/vitool/projects/@PROJECT@ \
+    --host 127.0.0.1 \
+    --port 8000
+
+Restart=on-failure
+RestartSec=5s
+
+Environment=PYTHONUNBUFFERED=1
+# numpy's BLAS starts one thread per core by default and then fights itself on a
+# small shared VPS. The work here is one spectrum at a time; two is plenty.
+Environment=OMP_NUM_THREADS=2
+
+# Hardening. The service reads FITS files and writes one directory, so almost
+# everything else can be taken away from it.
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+# The only path it may write: the project's var/, holding events.jsonl,
+# vi.sqlite and index.sqlite. Everything else on disk is read-only to it.
+ReadWritePaths=/srv/vitool/projects/@PROJECT@/var
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=true
+RestrictSUIDSGID=true
+LockPersonality=true
+
+[Install]
+WantedBy=multi-user.target

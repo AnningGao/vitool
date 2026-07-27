@@ -1,0 +1,24 @@
+# Run vi-backup.service every minute.
+#
+# One minute is the worst case for how much work a total loss of the server
+# could cost, and at this size the copy is a few hundred kilobytes — a campaign
+# of 200 objects inspected twice produces a log well under a megabyte. There is
+# no reason to be stingier with it.
+#
+#   systemctl enable --now vi-backup.timer
+#   systemctl list-timers vi-backup.timer     # shows the next run
+
+[Unit]
+Description=Back up the vitool event log every minute
+Requires=vi-backup.service
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=1min
+# If the machine was asleep or the unit failed, run as soon as that is no longer
+# true rather than silently waiting for the next scheduled minute.
+Persistent=true
+Unit=vi-backup.service
+
+[Install]
+WantedBy=timers.target

@@ -4,11 +4,15 @@ A general-purpose tool for collaborative visual inspection of one-dimensional
 astronomical spectra. Several inspectors work through the same dataset from
 their own browsers; every judgement is attributable, resumable and auditable.
 
-**Status: Phase 3 of four.** A working multi-inspector tool: accounts and
-logins, work handed out in batches on request, an append-only event log, undo,
-and a manager's view with revert and export. Only deployment (Caddy, systemd,
-Litestream) is left. See [Build phases](#build-phases) and
-[demand.md](demand.md), the authoritative specification.
+**Status: complete, all four phases.** Accounts and logins, work handed out in
+batches on request, an append-only event log, undo, a manager's view with revert
+and export, and a one-command deployment to a public server.
+
+**→ [Deploying on a server](#deploying-on-a-server)** if you want inspectors to
+reach this by typing an address into a browser.
+
+See [Build phases](#build-phases) and [demand.md](demand.md), the authoritative
+specification.
 
 ---
 
@@ -444,6 +448,249 @@ outright fails immediately and loudly.
 
 ---
 
+## Deploying on a server
+
+So that your inspectors type `https://vi.example.org` into a browser and start
+work — no SSH, no port forwarding, no software to install.
+
+This section assumes you have never deployed a web service. Each piece is
+explained before it is used, and every step says what a working result looks
+like, so you can tell a step that succeeded from one that quietly did not.
+
+### The parts, and why each is there
+
+| Part | What it does |
+|---|---|
+| **A VPS** | A small computer you rent, on all the time, with its own public IP address. Your laptop cannot do this job: it sleeps, moves between networks, and is not reachable from outside. |
+| **A domain name** | `vi.example.org` instead of `203.0.113.10`. Needed for a certificate: HTTPS is issued to *names*, not numbers. |
+| **Caddy** | The program that answers the internet. It obtains and renews the HTTPS certificate by itself, and passes each request to vitool. Nothing to renew, no cron job to forget. |
+| **systemd** | Linux's service manager. It starts vitool at boot, restarts it if it crashes, and collects its logs. |
+| **A firewall** | Closes every port except SSH and web traffic. vitool itself listens only on the machine's internal address, so the *only* way to reach it is through Caddy. |
+| **Litestream + a backup timer** | Copy your data off the machine continuously, so losing the server costs minutes rather than a campaign. |
+
+Cost is about **$5–6/month** for the VPS (Hetzner CX22 or DigitalOcean's
+smallest droplet are both ample — 2 GB of RAM is far more than this needs),
+plus pennies for backup storage. Any Debian 12 or Ubuntu 22.04+ image works.
+
+### 1. Prepare the data — do this first
+
+This is the step people discover too late, so it comes first.
+
+**Your spectra almost certainly do not fit on a VPS.** The bundled DESI project
+reads a 136 GB survey file; a VPS has 25–80 GB of disk. But a campaign is not a
+survey: `projects/desi` inspects **200 objects out of 1.44 million rows**. Those
+200 spectra are about **20 MB**.
+
+So on the machine where the big file lives (an HPC system, in our case), write a
+new FITS containing only your campaign's objects. It must keep:
+
+* the **id column** named in `[data] id_column`, with the same values;
+* the **HDU layout your `loader.py` expects** — for the DESI project, a catalog
+  table, a shared wavelength grid, and row-aligned `FLUX`/`IVAR` images.
+
+Nothing else has to match: row numbers may change, because `vi index` records
+wherever each object actually ended up.
+
+```bash
+scp campaign-spectra.fits you@your-server:/tmp/
+```
+
+You will point `project.toml`'s `glob` at the new file on the server. The check
+that it worked comes later: `vi index` must report the same number of objects
+you expect.
+
+### 2. Point the domain at the server
+
+Create one **A record** with your domain registrar: `vi` → your server's IP
+address. Then confirm it, from anywhere:
+
+```bash
+dig +short vi.example.org
+# 203.0.113.10      <- your server's IP
+```
+
+Wait until you see the right address before continuing. Certificate issuance
+works by Let's Encrypt connecting *back* to this name, so starting early fails
+in a way that is hard to read.
+
+### 3. Run the installer
+
+```bash
+ssh you@your-server
+git clone https://github.com/your-org/vitool.git
+cd vitool
+sudo ./deploy/install.sh --domain vi.example.org --project desi
+```
+
+It prints each step. In order, it:
+
+1. installs system packages;
+2. installs **Caddy** and **Litestream**;
+3. creates a `vi` system account with no login shell — if the application is
+   ever compromised, that account can read your spectra and write one directory,
+   and nothing else;
+4. copies the code to `/srv/vitool` and builds a virtualenv there;
+5. installs the systemd units;
+6. writes `/etc/caddy/Caddyfile` with your domain, and validates it;
+7. opens the firewall — **SSH first, then the firewall**, which is the order
+   that does not lock you out of the server you just rented;
+8. starts the service, if there is an index to serve.
+
+It is safe to run again. If it stops half way, fix the cause and re-run it; it
+skips what is already done and never touches your `var/` directory, where the
+campaign lives.
+
+Now put the data in place and build the index:
+
+```bash
+sudo mv /tmp/campaign-spectra.fits /srv/vitool/projects/desi/
+sudo -u vi nano /srv/vitool/projects/desi/project.toml   # set glob to the new file
+sudo -u vi /srv/vitool/.venv/bin/vi index --project /srv/vitool/projects/desi
+# indexing project 'desi-iron' from 1 file(s)
+# wrote 200 objects to .../var/index.sqlite      <- the number you expect
+sudo systemctl enable --now vi
+```
+
+### 4. Create the accounts
+
+There is no sign-up page: accounts are made at a shell prompt, on purpose
+(§2 of [demand.md](demand.md)). You will be asked for each password twice.
+
+```bash
+cd /srv/vitool
+sudo -u vi .venv/bin/vi adduser you  --project projects/desi --role manager
+sudo -u vi .venv/bin/vi adduser ana  --project projects/desi --role inspector
+sudo -u vi .venv/bin/vi adduser ben  --project projects/desi --role inspector
+```
+
+New inspectors can be added later **while the server is running** — no restart,
+and nothing is reallocated, because work is only handed out when somebody asks
+for a batch.
+
+### 5. Check it works
+
+```bash
+curl -s https://vi.example.org/healthz
+# {"status":"ok"}
+```
+
+Then open `https://vi.example.org` in a browser. You should see a padlock and no
+warning, then the login form. Sign in, choose a batch size, and you are looking
+at a spectrum.
+
+That is the deployment. Everything below is about keeping it.
+
+### 6. Turn on backups
+
+Two mechanisms, because there are two files that matter and they are different
+kinds of thing:
+
+* **`events.jsonl`** is the record — every judgement anyone has ever made. It is
+  irreplaceable.
+* **`vi.sqlite`** is a fast view of that record. `vi rebuild` reconstructs it
+  from the log at any time, so losing it costs a minute.
+
+Litestream can only replicate SQLite, so it covers the *second* one. A one-minute
+timer copies the first. **Set up both** — Litestream alone continuously protects
+the file you could have regenerated, and never touches the one you could not.
+See [ADR 0005](docs/adr/0005-backups-follow-the-log.md).
+
+Create a bucket at any S3-compatible provider (Backblaze B2 and Cloudflare R2
+are the cheap ones), then:
+
+```bash
+sudo mkdir -p /etc/vitool
+sudo tee /etc/vitool/backup.env >/dev/null <<'EOF'
+BUCKET=your-bucket
+S3_ENDPOINT=https://s3.us-west-002.backblazeb2.com
+AWS_ACCESS_KEY_ID=...
+AWS_SECRET_ACCESS_KEY=...
+EOF
+sudo tee /etc/vitool/litestream.env >/dev/null <<'EOF'
+LITESTREAM_ACCESS_KEY_ID=...
+LITESTREAM_SECRET_ACCESS_KEY=...
+EOF
+sudo chmod 600 /etc/vitool/*.env
+sudo nano /etc/litestream.yml        # fill in bucket, endpoint and region
+
+sudo systemctl enable --now litestream vi-backup.timer
+sudo systemctl start vi-backup.service      # run one now rather than waiting
+journalctl -u vi-backup.service -n 5        # should end without an error
+litestream snapshots /srv/vitool/projects/desi/var/vi.sqlite
+```
+
+Also copy the project directory and your subset FITS somewhere once. They never
+change, so they need no replication — and with them, `index.sqlite` is a
+minute's work to regenerate.
+
+### 7. Restoring, if the server is lost
+
+**The order matters, and getting it wrong destroys work.** Restore the log
+first, then the database, then reconcile:
+
+```bash
+# 1. the record
+aws s3 cp s3://your-bucket/desi/events.jsonl \
+    /srv/vitool/projects/desi/var/events.jsonl --endpoint-url "$S3_ENDPOINT"
+
+# 2. the database
+litestream restore -o /srv/vitool/projects/desi/var/vi.sqlite \
+    s3://your-bucket/desi/vi.sqlite
+
+# 3. reconcile, BEFORE starting the server
+sudo -u vi /srv/vitool/.venv/bin/vi rebuild-log --project /srv/vitool/projects/desi
+```
+
+Why step 3: Litestream replicates the database every few seconds, while the log
+is copied once a minute, so the restored database can hold judgements the
+restored log does not. vitool treats the log as authoritative and rebuilds its
+tables from it at startup — correct by design, but it would throw those newer
+judgements away. `vi rebuild-log` writes the log back out from the database
+first, so there is nothing to discard. It keeps the file it replaces as
+`events.jsonl.superseded`.
+
+If instead the *log* is the longer of the two, do nothing: starting the server
+replays it, which is exactly what it is for.
+
+Rehearse this once, into a scratch directory, before you need it. A backup you
+have never restored is a hypothesis.
+
+### 8. Day to day
+
+```bash
+systemctl status vi              # is it running?
+journalctl -u vi -f              # what is it doing right now
+journalctl -u vi -n 50           # the last 50 lines, after a failure
+systemctl restart vi             # see the warning below
+```
+
+Upgrading:
+
+```bash
+cd /srv/vitool && sudo -u vi git pull
+sudo -u vi .venv/bin/pip install .
+sudo systemctl restart vi
+```
+
+**Tell your inspectors before restarting.** A restart ends every session, and
+ending a session returns its unfinished batch to the pool
+([ADR 0004](docs/adr/0004-batch-lease-allocation.md)). Recorded answers are
+untouched; people simply lose their place and take a fresh batch. Restart when
+nobody is working, or accept a small interruption.
+
+### When something is wrong
+
+| Symptom | Look here |
+|---|---|
+| Browser shows a certificate warning | `journalctl -u caddy -n 50` — usually DNS was not ready when Caddy first tried. Fix the A record, then `systemctl restart caddy`. |
+| "502 Bad Gateway" | vitool is not running: `systemctl status vi`, then `journalctl -u vi -n 50`. |
+| Site does not respond at all | Firewall or DNS: `sudo ufw status`, `dig +short vi.example.org`. |
+| Service will not start | Almost always the project: a missing FITS file, or no index. The startup check names the cause. |
+| Logins fail with no message | You are on plain HTTP somehow; the session cookie is refused. Check the padlock and that Caddy is proxying. |
+| Everything is fine but slow | `curl -s -o /dev/null -w '%{time_total}\n' https://vi.example.org/healthz` separates a slow server from a slow plot. |
+
+---
+
 ## Commands
 
 | Command | Purpose |
@@ -455,6 +702,7 @@ outright fails immediately and loudly.
 | `vi users --project P` | List accounts and what they have done. |
 | `vi export --project P --out F` | Write every result to CSV. |
 | `vi rebuild --project P` | Rebuild `vi.sqlite` from `events.jsonl` alone. |
+| `vi rebuild-log --project P` | The inverse: write `events.jsonl` back out from `vi.sqlite`, for a restore where the database is newer than the log. |
 | `vi demo-data --out F` | Write synthetic spectra to try the tool with. |
 
 ---
@@ -482,7 +730,7 @@ outright fails immediately and loudly.
 ## Development
 
 ```bash
-pytest              # 307 tests, including the JavaScript suites via node
+pytest              # 357 tests, including the JavaScript suites via node
 ruff check . && mypy
 node tests/js/test_expr.mjs     # or run the JS suites directly
 node tests/js/test_plot.mjs
@@ -508,7 +756,7 @@ reload.
 | 1 | Index, serve, plot, zoom, draggable lines and redshift-locked line groups with live readouts | **done** |
 | 2 | Annotation form, keyboard shortcuts, append-only event log, `vi rebuild`, cursor, undo, prefetch | **done** |
 | 3 | Accounts, argon2 and session cookies, batch allocation, admin view, revert, export | **done** |
-| 4 | Caddy, systemd, Litestream, VPS setup notes | not started |
+| 4 | Caddy, systemd, Litestream, one-command install, VPS setup guide | **done** |
 
 Phase 3 changed how work is allocated, replacing Phase 2's static deal. One
 Phase 2 promise is deliberately gone with it: a restart no longer resumes at

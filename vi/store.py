@@ -14,6 +14,7 @@ concurrency; a lock now costs nothing and removes the question.
 from __future__ import annotations
 
 import json
+import os
 import sqlite3
 import threading
 from dataclasses import dataclass
@@ -23,7 +24,7 @@ from typing import Any
 from vi import assign, batch
 from vi.config import ProjectConfig
 from vi.db import open_runtime
-from vi.eventlog import EventLog, LogError, record_skip, replay
+from vi.eventlog import Event, EventLog, LogError, record_skip, replay
 from vi.indexing import ObjectIndex
 
 __all__ = [
@@ -33,6 +34,7 @@ __all__ = [
     "RuntimeStore",
     "User",
     "rebuild_from_log",
+    "write_log_from_db",
 ]
 
 # Phase 2 has no login. One implicit account owns everything, and Phase 3's real
@@ -435,17 +437,95 @@ def rebuild_tables(conn: sqlite3.Connection, events: Any) -> int:
     ``events`` is append-only and its triggers refuse ``DELETE``, so rebuilding
     means dropping the table and letting the schema recreate it. That is only
     ever done here, against a database that is by definition already suspect.
+
+    Foreign keys are suspended for the duration. ``results.event_id`` references
+    ``events(id)``, so with enforcement on, the ``DROP`` below fails on any
+    database that already holds a judgement — which is every database worth
+    recovering. Suspending is safe rather than merely convenient: :func:`replay`
+    repopulates ``results`` and ``events`` from the same log, so the two are
+    consistent again before enforcement returns.
     """
-    conn.execute("DROP TRIGGER IF EXISTS events_no_update")
-    conn.execute("DROP TRIGGER IF EXISTS events_no_delete")
-    conn.execute("DROP TABLE IF EXISTS events")
-    conn.commit()
     from vi.db import RUNTIME_SCHEMA
 
-    conn.executescript(RUNTIME_SCHEMA)
-    count = replay(conn, events)
+    # PRAGMA foreign_keys is a no-op inside a transaction, so close any open one.
     conn.commit()
+    conn.execute("PRAGMA foreign_keys=OFF")
+    try:
+        conn.execute("DROP TRIGGER IF EXISTS events_no_update")
+        conn.execute("DROP TRIGGER IF EXISTS events_no_delete")
+        conn.execute("DROP TABLE IF EXISTS events")
+        conn.commit()
+
+        conn.executescript(RUNTIME_SCHEMA)
+        count = replay(conn, events)
+        conn.commit()
+    finally:
+        conn.execute("PRAGMA foreign_keys=ON")
     return count
+
+
+def write_log_from_db(db_path: str | Path, log_path: str | Path) -> int:
+    """Reconstruct ``events.jsonl`` from a database's ``events`` table.
+
+    The inverse of :func:`rebuild_from_log`, and it exists for exactly one
+    situation: a restore in which the database is **ahead of** the log.
+
+    Litestream replicates ``vi.sqlite`` continuously while the log is copied on a
+    timer, so after a disaster the restored database can hold judgements the
+    restored log does not. That state is not merely untidy — it is destructive.
+    :meth:`RuntimeStore._recover` treats the log as authoritative and rebuilds
+    every table from it whenever the two disagree, so simply starting the server
+    would discard the newer events for good. Running this first makes the log
+    the longer of the two, and recovery then has nothing to undo.
+
+    Args:
+        db_path: A ``vi.sqlite`` to read. Opened read-only; never modified.
+        log_path: Where to write. Replaced if it exists.
+
+    Returns:
+        The number of events written.
+
+    Raises:
+        LogError: If the database is missing or has no ``events`` table.
+    """
+    source = Path(db_path)
+    if not source.is_file():
+        raise LogError(f"{source} does not exist")
+
+    conn = sqlite3.connect(f"file:{source}?mode=ro", uri=True)
+    conn.row_factory = sqlite3.Row
+    try:
+        try:
+            rows = list(
+                conn.execute(
+                    # The log records a user's *name* and the table their row id,
+                    # so this join is what makes the output identical to what was
+                    # originally appended rather than merely equivalent.
+                    "SELECT e.id, e.ts, u.name AS user, e.object_id, e.kind, e.payload_json "
+                    "FROM events AS e JOIN users AS u ON u.id = e.user_id ORDER BY e.id"
+                )
+            )
+        except sqlite3.OperationalError as exc:
+            raise LogError(f"{source} does not look like a vitool database: {exc}") from exc
+
+        target = Path(log_path)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        with target.open("w", encoding="utf-8") as handle:
+            for row in rows:
+                event = Event(
+                    id=int(row["id"]),
+                    user=str(row["user"]),
+                    object_id=None if row["object_id"] is None else str(row["object_id"]),
+                    ts=str(row["ts"]),
+                    kind=str(row["kind"]),
+                    payload=json.loads(row["payload_json"]),
+                )
+                handle.write(event.to_json() + "\n")
+            handle.flush()
+            os.fsync(handle.fileno())
+    finally:
+        conn.close()
+    return len(rows)
 
 
 def rebuild_from_log(log_path: str | Path, db_path: str | Path) -> int:

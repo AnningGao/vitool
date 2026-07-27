@@ -76,21 +76,35 @@ def test_a_restart_returns_the_whole_batch_to_the_pool(make_project: ProjectFact
 def test_an_event_written_to_the_log_but_not_the_database_is_recovered(
     make_project: ProjectFactory,
 ) -> None:
-    """Simulate dying between the two writes: the log wins on the next start."""
+    """Simulate dying between the two writes: the log wins on the next start.
+
+    The crash happens **after an afternoon's work**, not on an empty database,
+    and that detail is the test. Recovery drops and recreates `events`, which
+    `results.event_id` references; against a populated database that failed
+    outright until the foreign-key handling in `rebuild_tables` was fixed. An
+    earlier version of this test recorded nothing first, so `results` was empty,
+    the constraint never fired, and the recovery path the whole log-is-the-record
+    design rests on was never actually exercised.
+    """
     config = make_project()
+    with open_client(config) as client:
+        held = client.get("/api/me").json()["batch"]["objects"]
+        client.post("/api/result", json={"kind": "submit", "object_id": held[0], "form": FORM})
+
     app = create_app(config.root)
     store = app.state.store
     user = store.user("local")
-    object_id = store.index.at(0).id
 
     # Append to the log only — exactly the window between the two writes.
-    store.log.append(user.name, "submit", FORM, object_id=object_id)
+    store.log.append(user.name, "submit", FORM, object_id=held[1])
     store.close()
     app.state.runtime.close()
 
     with TestClient(create_app(config.root)):
         pass
-    assert object_id in recorded_objects(config), "an event in the log reaches the tables"
+    assert recorded_objects(config) == {held[0], held[1]}, (
+        "the earlier judgement must survive recovery, and the log-only one must arrive"
+    )
 
 
 def test_a_rebuilt_database_holds_the_same_records(

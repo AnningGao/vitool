@@ -1,0 +1,57 @@
+# Caddy configuration for vitool.
+#
+# Caddy is the piece that answers the public internet. It obtains and renews the
+# HTTPS certificate on its own (no certbot, no cron job, no renewal to forget),
+# and forwards each request to vitool listening on 127.0.0.1:8000.
+#
+# Install with deploy/install.sh, which substitutes @DOMAIN@; or copy to
+# /etc/caddy/Caddyfile, replace @DOMAIN@ with your domain, and:
+#
+#   caddy validate --config /etc/caddy/Caddyfile
+#   systemctl reload caddy
+#
+# The domain's A record must already point at this server before Caddy starts,
+# because Let's Encrypt proves you own the name by connecting back to it.
+
+@DOMAIN@ {
+	# Everything vitool serves is small: JSON, one HTML page, a few JS files.
+	# Caddy compresses text types and leaves the already-compact float32
+	# spectrum payloads alone, which is what we want — they do not compress
+	# usefully and the CPU is better spent rendering.
+	encode zstd gzip
+
+	# No active health checks on purpose. With a single upstream, a failed
+	# check removes the only backend and every request becomes a 502 — turning
+	# "the server is briefly busy" into "the site is down". /healthz is there
+	# for you and for an uptime monitor, not for Caddy.
+	reverse_proxy 127.0.0.1:8000
+
+	header {
+		# Tell browsers to refuse plain HTTP for this domain from now on.
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options nosniff
+		X-Frame-Options DENY
+		Referrer-Policy no-referrer
+		-Server
+	}
+
+	# The largest thing anyone posts is an annotation form: a few hundred
+	# bytes. A cap costs nothing and bounds what a stranger can make the
+	# application read.
+	request_body {
+		max_size 1MB
+	}
+
+	log {
+		output file /var/log/caddy/vi.log {
+			roll_size 10MB
+			roll_keep 10
+		}
+	}
+}
+
+# Caddy sets X-Forwarded-Proto: https on every proxied request, and vitool reads
+# it (vi/auth.py:is_secure_request) to decide whether the session cookie carries
+# the Secure flag. That is why the cookie is correct here without any extra
+# configuration — and why a hand-rolled proxy that drops the header would break
+# logins in a way that is genuinely hard to diagnose.

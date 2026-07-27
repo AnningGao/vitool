@@ -201,6 +201,30 @@ def _cmd_rebuild(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_rebuild_log(args: argparse.Namespace) -> int:
+    from vi.eventlog import LogError
+    from vi.store import write_log_from_db
+
+    config = load_project(args.project)
+    source = args.db or config.store.db
+    target = args.out or config.store.log
+    if Path(target) == Path(config.store.log) and Path(config.store.log).exists():
+        # Overwriting the live log is the whole point during a restore, but it
+        # is also the one irreversible thing this command can do, so the
+        # previous file is kept beside it rather than replaced outright.
+        backup = Path(str(config.store.log) + ".superseded")
+        Path(config.store.log).replace(backup)
+        print(f"kept the previous log as {backup}")
+    print(f"reading events from {source}")
+    try:
+        count = write_log_from_db(source, target)
+    except LogError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+    print(f"wrote {count} events to {target}")
+    return 0
+
+
 def _cmd_demo_data(args: argparse.Namespace) -> int:
     from vi.demodata import write_demo_fits
 
@@ -261,6 +285,20 @@ def build_parser() -> argparse.ArgumentParser:
         help="write here instead of the project's vi.sqlite, e.g. to compare the two",
     )
     rebuild.set_defaults(func=_cmd_rebuild)
+
+    rebuild_log = sub.add_parser(
+        "rebuild-log",
+        help="write events.jsonl back out from vi.sqlite (for a restore where the "
+        "database is newer than the log)",
+    )
+    rebuild_log.add_argument("--project", required=True, type=Path, help="project directory")
+    rebuild_log.add_argument(
+        "--db", type=Path, help="read this database instead of the project's vi.sqlite"
+    )
+    rebuild_log.add_argument(
+        "--out", type=Path, help="write here instead of the project's events.jsonl"
+    )
+    rebuild_log.set_defaults(func=_cmd_rebuild_log)
 
     demo = sub.add_parser("demo-data", help="write synthetic spectra for the example project")
     demo.add_argument("--out", required=True, type=Path)

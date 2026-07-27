@@ -187,4 +187,15 @@ def create_app(project_dir: str | Path, *, auth_required: bool = False) -> FastA
         # manager-only API, which is where the check that matters lives.
         return FileResponse(STATIC_DIR / "admin.html")
 
+    @app.get("/healthz")
+    def healthz() -> dict[str, str]:
+        """Liveness, for the installer's smoke test and any uptime monitor.
+
+        Deliberately says nothing else. It is the one route reachable without a
+        session, so anything it returned — the project name, how many objects,
+        which version — would be public. That the process answers at all is the
+        entire signal.
+        """
+        return {"status": "ok"}
+
     return app
