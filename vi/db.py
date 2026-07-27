@@ -1,13 +1,13 @@
 """SQLite access for the two databases.
 
-``index.sqlite`` is *derived* state: ``vi index`` can always rebuild it from the
+``index.sqlite`` is *derived* state: ``vitool index`` can always rebuild it from the
 FITS files and the id list, so losing it costs a minute.
 
 ``vi.sqlite`` holds annotation results, which are irreplaceable human labour.
 It is nonetheless also derived — from ``events.jsonl``, which is the real record
 (see :mod:`vi.eventlog`).  That is deliberate: a database can be corrupted by a
 bug in this code, whereas an append-only text file that is only ever opened in
-``"a"`` mode is very hard to damage.  ``vi rebuild`` reconstructs every table
+``"a"`` mode is very hard to damage.  ``vitool rebuild`` reconstructs every table
 here from that log alone.
 
 The ``events`` table is append-only, enforced by triggers rather than by
@@ -157,7 +157,7 @@ def connect(path: str | Path, *, create: bool = False) -> sqlite3.Connection:
     """
     db_path = Path(path)
     if not create and not db_path.is_file():
-        raise FileNotFoundError(f"{db_path} does not exist — run `vi index` first")
+        raise FileNotFoundError(f"{db_path} does not exist — run `vitool index` first")
     if create:
         db_path.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(db_path, check_same_thread=False)

@@ -220,7 +220,7 @@ class ProjectConfig:
         auth: Session policy.
         store: Where the annotation record lives.
         form: Annotation form definition.
-        index_path: Where ``vi index`` writes ``index.sqlite``.
+        index_path: Where ``vitool index`` writes ``index.sqlite``.
     """
 
     name: str

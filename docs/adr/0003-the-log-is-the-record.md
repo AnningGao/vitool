@@ -24,7 +24,7 @@ the code that writes to it, and that code is going to keep changing.
 file is only ever opened in append mode; no code path rewrites it.
 
 `var/vi.sqlite` is a **materialized view** — `users`, `results`, `skips` and
-`inspections` are all pure functions of the log, and `vi rebuild` recomputes
+`inspections` are all pure functions of the log, and `vitool rebuild` recomputes
 them from it. Losing the database costs nothing but the time to replay.
 
 Three consequences follow, and each is load-bearing:

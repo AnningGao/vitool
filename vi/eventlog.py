@@ -9,7 +9,7 @@ SQLite, so the failure modes are ordered the way we want them:
 
 * die between the two writes → the line is in the log, replay re-applies it;
 * die before the log write → the event simply never happened;
-* corrupt the database → ``vi rebuild`` reconstructs it from the log.
+* corrupt the database → ``vitool rebuild`` reconstructs it from the log.
 
 Reversing that order would allow the opposite: SQLite holding a judgement that
 the log cannot reproduce, which is the one state from which real work is lost.
@@ -18,7 +18,7 @@ Events are never edited. A correction is a new ``submit``; an undo is a
 ``revert`` naming the event it supersedes. The original line stays forever, so
 "this object was answered, then unanswered, at these times" remains answerable.
 
-**More than one process may append.**  ``vi adduser`` is expected to run against
+**More than one process may append.**  ``vitool adduser`` is expected to run against
 a live server, so every append takes an exclusive ``flock`` for its duration and,
 under that lock, notices if the file grew since this process last wrote and
 re-reads the tail to pick the next id up from there.  Interleaved lines and
@@ -229,7 +229,7 @@ class EventLog:
         if kind not in EVENT_KINDS:
             raise LogError(f"unknown event kind {kind!r}; expected one of {', '.join(EVENT_KINDS)}")
         with self._lock, self._exclusive():
-            # Another process (`vi adduser` against a live server) may have
+            # Another process (`vitool adduser` against a live server) may have
             # appended since our last write. Choosing an id without checking
             # would silently duplicate one, so the check happens under the same
             # lock that guards the write.
@@ -275,7 +275,7 @@ class EventLog:
 def replay(conn: sqlite3.Connection, events: Iterator[Event] | list[Event]) -> int:
     """Rebuild ``users``, ``events``, ``results``, ``cursor`` and ``inspections``.
 
-    This is the whole of ``vi rebuild``, and the reason the log is allowed to be
+    This is the whole of ``vitool rebuild``, and the reason the log is allowed to be
     the record: given the lines, every table here is a pure function of them.
 
     ``assignments`` is deliberately *not* rebuilt here — it is derived from the

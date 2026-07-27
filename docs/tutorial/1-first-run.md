@@ -46,7 +46,7 @@ things; harmless if you are not.
 Check it worked:
 
 ```bash
-vi --help
+vitool --help
 ```
 
 You should see a list of subcommands: `index`, `serve`, `adduser`, and others.
@@ -59,7 +59,7 @@ Real spectra come later. For now, generate synthetic ones so that everything
 downstream can be checked against a known answer:
 
 ```bash
-vi demo-data --out projects/example/var/demo.fits --n 50
+vitool demo-data --out projects/example/var/demo.fits --n 50
 ```
 
 ```
@@ -72,7 +72,7 @@ emission lines at known redshifts, and noise.
 ## Step 3 — Build the index
 
 ```bash
-vi index --project projects/example
+vitool index --project projects/example
 ```
 
 ```
@@ -86,7 +86,7 @@ catalogue is the **index**, and it is what makes opening one spectrum out of a
 million fast. It is stored in SQLite, a database that lives in a single file and
 needs no server of its own.
 
-The index is *derived* — you can delete it and run `vi index` again at any time.
+The index is *derived* — you can delete it and run `vitool index` again at any time.
 
 **If it fails:** the most common cause is `glob` in `project.toml` pointing at a
 file that is not there. The error names the path it tried.
@@ -94,7 +94,7 @@ file that is not there. The error names the path it tried.
 ## Step 4 — Make yourself an account
 
 ```bash
-vi adduser you --project projects/example --role manager
+vitool adduser you --project projects/example --role manager
 ```
 
 You will be asked for a password twice. Nothing is echoed as you type.
@@ -117,7 +117,7 @@ in. [Tutorial 3](3-first-campaign.md) covers why.
 ## Step 5 — Start the server
 
 ```bash
-vi serve --project projects/example --port 8000
+vitool serve --project projects/example --port 8000
 ```
 
 ```
@@ -187,7 +187,7 @@ The database, `var/vi.sqlite`, is a *convenience view* of this file. Prove it:
 
 ```bash
 rm projects/example/var/vi.sqlite
-vi rebuild --project projects/example
+vitool rebuild --project projects/example
 ```
 
 ```
@@ -201,7 +201,7 @@ file you must back up** — see [The record](../explanation/the-record.md).
 ## What you have learned
 
 * vitool runs as a program on a machine; a browser talks to it over a port.
-* `vi index` builds a catalogue of where each spectrum lives.
+* `vitool index` builds a catalogue of where each spectrum lives.
 * Accounts are created at a shell prompt; there is no sign-up.
 * Work is handed out in **batches** an inspector asks for.
 * The plot is entirely client-side — dragging and zooming never touch the server.

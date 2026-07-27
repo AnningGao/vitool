@@ -69,7 +69,7 @@ which a source is neither done nor available because somebody who left still
 nominally owns it.
 
 Adding an inspector needs no re-dealing and no restart — the new account simply
-starts appearing in the pool's candidate set. That is what makes `vi adduser`
+starts appearing in the pool's candidate set. That is what makes `vitool adduser`
 safe to run against a live server, which in turn is why `EventLog.append` had to
 become multi-process safe (`vi/eventlog.py`).
 

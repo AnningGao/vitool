@@ -2,12 +2,12 @@
 #
 # systemd is what starts the server, restarts it if it crashes, and brings it
 # back after a reboot. Install with deploy/install.sh, which substitutes the
-# @PROJECT@ placeholder; or copy it to /etc/systemd/system/vi.service by hand
+# @PROJECT@ placeholder; or copy it to /etc/systemd/system/vitool.service by hand
 # and edit that line yourself.
 #
 #   systemctl daemon-reload
-#   systemctl enable --now vi
-#   systemctl status vi
+#   systemctl enable --now vitool
+#   systemctl status vitool
 #
 # NOTE FOR WHOEVER RESTARTS THIS: a restart returns every in-flight batch to the
 # pool (docs/adr/0004). Inspectors lose their place, though never their recorded
@@ -21,15 +21,15 @@ Wants=network-online.target
 
 [Service]
 Type=simple
-User=vi
-Group=vi
+User=vitool
+Group=vitool
 WorkingDirectory=/srv/vitool
 
 # --host 127.0.0.1 is not a default worth overriding: it means the application
 # is reachable only from this machine, so the only way in from outside is
 # through Caddy, which is the thing holding the certificate. Binding 0.0.0.0
 # here would publish an unencrypted copy of the service on port 8000.
-ExecStart=/srv/vitool/.venv/bin/vi serve \
+ExecStart=/srv/vitool/.venv/bin/vitool serve \
     --project /srv/vitool/projects/@PROJECT@ \
     --host 127.0.0.1 \
     --port 8000

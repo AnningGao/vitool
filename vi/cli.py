@@ -1,6 +1,6 @@
 """Command line entry point.
 
-``vi index | serve | rebuild | adduser | passwd | users | export | demo-data``.
+``vitool index | serve | rebuild | adduser | passwd | users | export | demo-data``.
 
 Accounts are created here rather than in the browser (see the specification,
 ``docs/explanation/original-spec.md`` §2): there is no self-registration, and no
@@ -151,7 +151,7 @@ def _cmd_users(args: argparse.Namespace) -> int:
     try:
         users = store.users()
         if not users:
-            print("no accounts yet — create one with `vi adduser <name> --role manager`")
+            print("no accounts yet — create one with `vitool adduser <name> --role manager`")
             return 0
         print(f"{'name':<20} {'role':<10} {'recorded':>9} {'holding':>8}")
         for user in users:
@@ -235,7 +235,7 @@ def _cmd_demo_data(args: argparse.Namespace) -> int:
 
 def build_parser() -> argparse.ArgumentParser:
     """Construct the top-level argument parser."""
-    parser = argparse.ArgumentParser(prog="vi", description=__doc__)
+    parser = argparse.ArgumentParser(prog="vitool", description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
 
     index = sub.add_parser("index", help="scan a project's FITS files into index.sqlite")

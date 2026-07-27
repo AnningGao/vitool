@@ -4,7 +4,7 @@ name = "example"
 # is free to read other HDUs at the same row number.
 #
 # Generate the data first:
-#     vi demo-data --out projects/example/var/demo.fits --n 50
+#     vitool demo-data --out projects/example/var/demo.fits --n 50
 [data]
 glob         = "var/demo.fits"
 table_hdu    = 1
@@ -29,7 +29,7 @@ max          = 200
 idle_minutes = 120
 
 # Where the record lives. events.jsonl is the record — back that up; vi.sqlite is
-# rebuilt from it by `vi rebuild`.
+# rebuilt from it by `vitool rebuild`.
 [store]
 db  = "var/vi.sqlite"
 log = "var/events.jsonl"

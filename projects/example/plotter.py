@@ -6,7 +6,7 @@ browser, on the arrays this spec names.  There is no callback into Python.
 
 The readout expressions are strings for that reason: they are authored here but
 evaluated client-side, so the redshift under the dragged line updates within a
-millisecond.  ``vi serve`` parses every one of them at startup, so a typo fails
+millisecond.  ``vitool serve`` parses every one of them at startup, so a typo fails
 before an inspector ever sees the page.
 """
 

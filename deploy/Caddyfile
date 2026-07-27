@@ -53,7 +53,7 @@
 	}
 
 	log {
-		output file /var/log/caddy/vi.log {
+		output file /var/log/caddy/vitool.log {
 			roll_size 10MB
 			roll_keep 10
 		}

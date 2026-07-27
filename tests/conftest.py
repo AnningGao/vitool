@@ -163,7 +163,7 @@ def signed_in(
 
 
 def make_users(config: ProjectConfig, *users: tuple[str, str]) -> None:
-    """Create accounts with passwords, the way ``vi adduser`` does.
+    """Create accounts with passwords, the way ``vitool adduser`` does.
 
     Each name doubles as its password, so tests read as ``signed_in(app, "ana",
     "ana")`` without a table of credentials to keep in step.

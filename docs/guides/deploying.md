@@ -89,7 +89,7 @@ new FITS containing only your campaign's objects. It must keep:
   catalogue table, a shared wavelength grid, and row-aligned `FLUX` / `IVAR`
   images.
 
-Nothing else has to match. Row numbers may change, because `vi index` records
+Nothing else has to match. Row numbers may change, because `vitool index` records
 wherever each object actually ended up.
 
 Then copy it over — `scp` copies a file over SSH:
@@ -99,7 +99,7 @@ scp campaign-spectra.fits you@your-server:/tmp/
 ```
 
 You will point `project.toml`'s `glob` at the new file on the server. The check
-that it worked comes at step 4: `vi index` must report the number of objects you
+that it worked comes at step 4: `vitool index` must report the number of objects you
 expect.
 
 ## Step 2 — Rent the server
@@ -162,7 +162,7 @@ The script announces each step. In order, it:
 1. **Installs system packages** — Python, a compiler in case `fitsio` has no
    prebuilt wheel for this architecture, and the firewall tool.
 2. **Installs Caddy and Litestream.**
-3. **Creates a `vi` system account** with no login shell and no home directory.
+3. **Creates a `vitool` system account** with no login shell and no home directory.
    If the application is ever compromised, what an attacker gets is an account
    that can read your spectra and write one directory. Nothing else.
 4. **Copies the code to `/srv/vitool`** and builds a virtualenv there.
@@ -181,8 +181,8 @@ Now put the data in place and build the index:
 
 ```bash
 sudo mv /tmp/campaign-spectra.fits /srv/vitool/projects/mycampaign/
-sudo -u vi nano /srv/vitool/projects/mycampaign/project.toml   # set glob to the new file
-sudo -u vi /srv/vitool/.venv/bin/vi index --project /srv/vitool/projects/mycampaign
+sudo -u vitool nano /srv/vitool/projects/mycampaign/project.toml   # set glob to the new file
+sudo -u vitool /srv/vitool/.venv/bin/vitool index --project /srv/vitool/projects/mycampaign
 ```
 
 ```
@@ -190,11 +190,11 @@ indexing project 'mycampaign' from 1 file(s)
 wrote 200 objects to .../var/index.sqlite      <- the number you expect
 ```
 
-`sudo -u vi` runs the command as the `vi` account, so the files it writes are
+`sudo -u vitool` runs the command as the `vitool` account, so the files it writes are
 owned by the account that will read them.
 
 ```bash
-sudo systemctl enable --now vi
+sudo systemctl enable --now vitool
 ```
 
 `enable` means "start at boot"; `--now` means "and also right now".
@@ -203,9 +203,9 @@ sudo systemctl enable --now vi
 
 ```bash
 cd /srv/vitool
-sudo -u vi .venv/bin/vi adduser you --project projects/mycampaign --role manager
-sudo -u vi .venv/bin/vi adduser ana --project projects/mycampaign --role inspector
-sudo -u vi .venv/bin/vi adduser ben --project projects/mycampaign --role inspector
+sudo -u vitool .venv/bin/vitool adduser you --project projects/mycampaign --role manager
+sudo -u vitool .venv/bin/vitool adduser ana --project projects/mycampaign --role inspector
+sudo -u vitool .venv/bin/vitool adduser ben --project projects/mycampaign --role inspector
 ```
 
 You will be asked for each password twice. **Use four random words**; this is the
@@ -242,10 +242,10 @@ campaign is worth more than the twenty minutes it takes.
 ## Day to day
 
 ```bash
-systemctl status vi          # is it running?
-journalctl -u vi -f          # what is it doing right now (Ctrl-C to stop watching)
-journalctl -u vi -n 50       # the last 50 lines, after something went wrong
-systemctl restart vi         # see the warning below
+systemctl status vitool          # is it running?
+journalctl -u vitool -f          # what is it doing right now (Ctrl-C to stop watching)
+journalctl -u vitool -n 50       # the last 50 lines, after something went wrong
+systemctl restart vitool         # see the warning below
 ```
 
 `journalctl` reads the logs systemd collected. `-u vi` means "only this service".
@@ -253,9 +253,9 @@ systemctl restart vi         # see the warning below
 ### Upgrading
 
 ```bash
-cd /srv/vitool && sudo -u vi git pull
-sudo -u vi .venv/bin/pip install .
-sudo systemctl restart vi
+cd /srv/vitool && sudo -u vitool git pull
+sudo -u vitool .venv/bin/pip install .
+sudo systemctl restart vitool
 ```
 
 ### Tell your inspectors before restarting
@@ -267,7 +267,7 @@ fresh batch. Restart when nobody is working, or accept a small interruption.
 ### Adding an inspector mid-campaign
 
 ```bash
-sudo -u vi .venv/bin/vi adduser cara --project projects/mycampaign --role inspector
+sudo -u vitool .venv/bin/vitool adduser cara --project projects/mycampaign --role inspector
 ```
 
 No restart. Nobody working at the time notices anything.

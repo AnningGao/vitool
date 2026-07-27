@@ -5,17 +5,17 @@ one holding `project.toml` — and accepts any path, not only one inside the
 repository.
 
 ```
-vi index | serve | adduser | passwd | users | export | rebuild | rebuild-log | demo-data
+vitool index | serve | adduser | passwd | users | export | rebuild | rebuild-log | demo-data
 ```
 
 ---
 
-## `vi index`
+## `vitool index`
 
 Scan the project's FITS files and record where every object lives.
 
 ```bash
-vi index --project P [-v]
+vitool index --project P [-v]
 ```
 
 | Flag | Notes |
@@ -31,12 +31,12 @@ Run it again after changing `glob`, `id_list`, `id_column`, `table_hdu` or
 
 ---
 
-## `vi serve`
+## `vitool serve`
 
 Run the inspection server.
 
 ```bash
-vi serve --project P [--host H] [--port N] [--log-level L] [--no-auth]
+vitool serve --project P [--host H] [--port N] [--log-level L] [--no-auth]
 ```
 
 | Flag | Default | Notes |
@@ -61,12 +61,12 @@ pool. Recorded answers are untouched.
 
 ---
 
-## `vi adduser`
+## `vitool adduser`
 
 Create an account. There is no sign-up page anywhere in vitool.
 
 ```bash
-vi adduser NAME --project P [--role inspector|manager]
+vitool adduser NAME --project P [--role inspector|manager]
 ```
 
 | Flag | Default | Notes |
@@ -86,31 +86,31 @@ of them, and export.
 
 ---
 
-## `vi passwd`
+## `vitool passwd`
 
 ```bash
-vi passwd NAME --project P
+vitool passwd NAME --project P
 ```
 
-Prompts twice. The new hash is appended to the event log, so `vi rebuild`
+Prompts twice. The new hash is appended to the event log, so `vitool rebuild`
 restores the current password rather than an old one.
 
 ---
 
-## `vi users`
+## `vitool users`
 
 ```bash
-vi users --project P
+vitool users --project P
 ```
 
 Lists accounts with their role and what they have recorded.
 
 ---
 
-## `vi export`
+## `vitool export`
 
 ```bash
-vi export --project P --out FILE
+vitool export --project P --out FILE
 ```
 
 Writes every result to CSV: one row per (inspector, object), carrying your
@@ -124,12 +124,12 @@ Managers can also download it from `/admin`. Parquet is offered instead when
 
 ---
 
-## `vi rebuild`
+## `vitool rebuild`
 
 Rebuild `vi.sqlite` from `events.jsonl` alone.
 
 ```bash
-vi rebuild --project P [--into FILE]
+vitool rebuild --project P [--into FILE]
 ```
 
 | Flag | Notes |
@@ -141,12 +141,12 @@ restarting has the same effect; this makes it explicit.
 
 ---
 
-## `vi rebuild-log`
+## `vitool rebuild-log`
 
 The inverse: write `events.jsonl` back out from `vi.sqlite`.
 
 ```bash
-vi rebuild-log --project P [--db FILE] [--out FILE]
+vitool rebuild-log --project P [--db FILE] [--out FILE]
 ```
 
 | Flag | Notes |
@@ -167,12 +167,12 @@ See [backups and recovery](../guides/backups.md#restoring).
 
 ---
 
-## `vi demo-data`
+## `vitool demo-data`
 
 Write synthetic spectra, so the tool can be tried without real data.
 
 ```bash
-vi demo-data --out FILE [--n 50] [--seed 0]
+vitool demo-data --out FILE [--n 50] [--seed 0]
 ```
 
 | Flag | Default |

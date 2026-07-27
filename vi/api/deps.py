@@ -1,7 +1,7 @@
 """Resolving a request to the person making it.
 
 Every endpoint but ``/api/login`` goes through :func:`current_user`. There is
-one escape hatch — ``vi serve --no-auth``, which acts as the implicit ``local``
+one escape hatch — ``vitool serve --no-auth``, which acts as the implicit ``local``
 account for local single-user work and refuses to bind to anything but a
 loopback address (see :func:`vi.cli`).
 """

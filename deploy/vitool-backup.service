@@ -23,9 +23,9 @@
 #   AWS_ACCESS_KEY_ID=...
 #   AWS_SECRET_ACCESS_KEY=...
 #
-#   systemctl enable --now vi-backup.timer
-#   systemctl start vi-backup.service   # run once now, to prove it works
-#   journalctl -u vi-backup.service -n 20
+#   systemctl enable --now vitool-backup.timer
+#   systemctl start vitool-backup.service   # run once now, to prove it works
+#   journalctl -u vitool-backup.service -n 20
 
 [Unit]
 Description=Back up the vitool event log to object storage
@@ -34,8 +34,8 @@ Wants=network-online.target
 
 [Service]
 Type=oneshot
-User=vi
-Group=vi
+User=vitool
+Group=vitool
 PrivateTmp=true
 EnvironmentFile=/etc/vitool/backup.env
 

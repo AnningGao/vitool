@@ -23,9 +23,9 @@ performance numbers as unmeasured.
 ## Setup
 
 ```bash
-vi demo-data --out projects/example/var/demo.fits --n 50
-vi index --project projects/example
-vi serve --project projects/example --port 8000
+vitool demo-data --out projects/example/var/demo.fits --n 50
+vitool index --project projects/example
+vitool serve --project projects/example --port 8000
 ```
 
 On a remote machine keep `--host 127.0.0.1` and forward the port (VS Code does
@@ -105,15 +105,15 @@ this automatically; otherwise `ssh -L 8000:127.0.0.1:8000 you@host`). Open
    - [ ] The full traceback is also in the server log.
 
    Now break the *first* object instead and restart.
-   - [ ] `vi serve` refuses to start and prints the traceback. A broken project
+   - [ ] `vitool serve` refuses to start and prints the traceback. A broken project
          should fail at startup, not on somebody's hundredth spectrum.
 
 9. **Real data** (this cluster only, and needs the local `projects/desi/`, which
    points at the DESI Iron file with a 200-target list).
 
    ```bash
-   vi index --project projects/desi
-   vi serve --project projects/desi --port 8000
+   vitool index --project projects/desi
+   vitool serve --project projects/desi --port 8000
    ```
 
    - [ ] 7781-pixel spectra with two line groups: a solid **QSO** group of six
@@ -154,7 +154,7 @@ this automatically; otherwise `ssh -L 8000:127.0.0.1:8000 you@host`). Open
 14. **Rebuild (§12 acceptance).**
 
     ```bash
-    vi rebuild --project projects/desi --into /tmp/check.sqlite
+    vitool rebuild --project projects/desi --into /tmp/check.sqlite
     ```
 
     - [ ] Every table in `/tmp/check.sqlite` matches the live `vi.sqlite`
@@ -166,10 +166,10 @@ Set up two accounts and a manager, then open two browsers (or one plus a private
 window, so the sessions are separate):
 
 ```bash
-vi adduser ana --project projects/desi --role inspector
-vi adduser ben --project projects/desi --role inspector
-vi adduser mgr --project projects/desi --role manager
-vi serve --project projects/desi --port 8000
+vitool adduser ana --project projects/desi --role inspector
+vitool adduser ben --project projects/desi --role inspector
+vitool adduser mgr --project projects/desi --role manager
+vitool serve --project projects/desi --port 8000
 ```
 
 15. **Signing in hands out work.**
@@ -209,14 +209,14 @@ vi serve --project projects/desi --port 8000
     - [ ] Signed in as an inspector, `/admin` says the view is for managers
           rather than showing an empty page.
 
-20. **`vi adduser` against a live server.** Without stopping it:
+20. **`vitool adduser` against a live server.** Without stopping it:
 
     ```bash
-    vi adduser cara --project projects/desi --role inspector
+    vitool adduser cara --project projects/desi --role inspector
     ```
 
     - [ ] Cara can sign in immediately, no restart.
-    - [ ] `vi rebuild --project projects/desi --into /tmp/check.sqlite` still
+    - [ ] `vitool rebuild --project projects/desi --into /tmp/check.sqlite` still
           matches the live database, accounts and password hashes included.
 
 21. **Batch view.** Press `b` or click *batch view*, part-way through a batch.
@@ -269,21 +269,21 @@ Run `sudo ./deploy/install.sh --domain <yours> --project <yours>` first.
 25. **It survives the machine.**
     - [ ] `sudo reboot`; when it comes back, the site is up with no
           intervention. This is the whole reason systemd is involved.
-    - [ ] `systemctl status vi` shows `enabled`, not just `active`.
+    - [ ] `systemctl status vitool` shows `enabled`, not just `active`.
 
 26. **Two inspectors, over the public address.** The Phase 3 acceptance again,
     but through the real thing: two people, two machines, two networks.
     - [ ] Their batches are disjoint, and neither sees the other's answers.
     - [ ] Close one inspector's tab; within `lease_grace_seconds` the other can
           be given those sources.
-    - [ ] `sudo systemctl restart vi` — both are signed out and their unfinished
+    - [ ] `sudo systemctl restart vitool` — both are signed out and their unfinished
           batches return to the pool, as designed (ADR 0004). Their **recorded
           answers are still there** when they sign back in. Check that
           explicitly; it is the promise that matters.
 
 27. **Backups are actually running.**
-    - [ ] `systemctl list-timers vi-backup.timer` shows a next run.
-    - [ ] `journalctl -u vi-backup.service -n 20` ends without errors.
+    - [ ] `systemctl list-timers vitool-backup.timer` shows a next run.
+    - [ ] `journalctl -u vitool-backup.service -n 20` ends without errors.
     - [ ] `litestream snapshots .../var/vi.sqlite` lists at least one.
     - [ ] Record a judgement, wait a minute, and confirm the object storage copy
           of `events.jsonl` grew.
@@ -292,10 +292,10 @@ Run `sudo ./deploy/install.sh --domain <yours> --project <yours>` first.
     one. Do this into a scratch directory, never over the live campaign.
     - [ ] Fetch `events.jsonl` and `litestream restore` the database into
           `/tmp/drill/`.
-    - [ ] `vi rebuild --project ... --into /tmp/drill/check.sqlite` and confirm
+    - [ ] `vitool rebuild --project ... --into /tmp/drill/check.sqlite` and confirm
           the judgement counts match what the admin view reports.
     - [ ] Truncate the copied log by a couple of lines to simulate the database
-          being ahead, run `vi rebuild-log --db ... --out ...`, and confirm the
+          being ahead, run `vitool rebuild-log --db ... --out ...`, and confirm the
           log comes back whole. This is the step that saves work in a real
           recovery, and the one nobody thinks to practise.
 
@@ -319,6 +319,6 @@ Run `sudo ./deploy/install.sh --domain <yours> --project <yours>` first.
     - [ ] Typing nonsense does the same rather than failing silently.
 
 31. **Adding an inspector mid-campaign.** With people working:
-    - [ ] `vi adduser cara ...` succeeds without a restart.
+    - [ ] `vitool adduser cara ...` succeeds without a restart.
     - [ ] Cara signs in and is given a batch disjoint from everyone else's.
     - [ ] Nobody working at the time noticed anything.

@@ -90,7 +90,7 @@ can be joined back to your survey.
 Now build the index:
 
 ```bash
-vi index --project ~/campaigns/myproject
+vitool index --project ~/campaigns/myproject
 ```
 
 ```
@@ -298,9 +298,9 @@ does two things.
 ## Step 7 — Run it
 
 ```bash
-vi index --project ~/campaigns/myproject
-vi adduser you --project ~/campaigns/myproject --role manager
-vi serve --project ~/campaigns/myproject --port 8000
+vitool index --project ~/campaigns/myproject
+vitool adduser you --project ~/campaigns/myproject --role manager
+vitool serve --project ~/campaigns/myproject --port 8000
 ```
 
 ### When your code has a bug
@@ -314,7 +314,7 @@ It will, and vitool is built for that:
   project that is broken outright fails immediately, with the traceback, rather
   than on somebody's hundredth spectrum.
 
-So the loop is: edit, `Ctrl-C`, `vi serve` again, reload the browser.
+So the loop is: edit, `Ctrl-C`, `vitool serve` again, reload the browser.
 
 ## Step 8 — Make the axis useful
 

@@ -54,7 +54,7 @@ def validate_project(runtime: ProjectRuntime) -> None:
     """
     if runtime.index.count() == 0:
         raise StartupError(
-            f"{runtime.index.path} contains no objects — run `vi index` for this project"
+            f"{runtime.index.path} contains no objects — run `vitool index` for this project"
         )
 
     first = runtime.index.at(0)
@@ -117,7 +117,7 @@ def _report_campaign(store: RuntimeStore, auth_required: bool = True) -> None:
     if auth_required and progress["users"] == 0:
         log.warning(
             "this project has no accounts: nobody can sign in. "
-            "Create one with `vi adduser <name> --role manager`."
+            "Create one with `vitool adduser <name> --role manager`."
         )
     if progress["target"] > progress["users"]:
         log.warning(
@@ -135,7 +135,7 @@ def create_app(project_dir: str | Path, *, auth_required: bool = False) -> FastA
         project_dir: Directory holding ``project.toml``, ``loader.py`` and
             ``plotter.py``.
         auth_required: When False every request acts as the implicit ``local``
-            account — the ``vi serve --no-auth`` mode, which the CLI refuses to
+            account — the ``vitool serve --no-auth`` mode, which the CLI refuses to
             combine with a non-loopback host.
 
     Returns:
@@ -152,7 +152,7 @@ def create_app(project_dir: str | Path, *, auth_required: bool = False) -> FastA
     store = RuntimeStore(config, runtime.index)
     if not auth_required:
         # Only this mode has an implicit account. With auth on, every user is
-        # created deliberately by `vi adduser`.
+        # created deliberately by `vitool adduser`.
         store.ensure_user(LOCAL_USER, role="manager")
     _report_campaign(store, auth_required)
 

@@ -3,7 +3,7 @@
 Every state-changing operation in the system goes through one of the ``record_``
 methods here, and each of them does the same two things in the same order:
 append to the log, then apply to SQLite.  Nothing else writes to either.  That
-single funnel is what makes ``vi rebuild`` trustworthy — there is no path by
+single funnel is what makes ``vitool rebuild`` trustworthy — there is no path by
 which the database can come to hold something the log does not.
 
 Writes are serialized by one lock: the log's id sequence and the append order
@@ -36,7 +36,7 @@ __all__ = [
     "write_log_from_db",
 ]
 
-# The implicit account behind `vi serve --no-auth`, which owns everything in a
+# The implicit account behind `vitool serve --no-auth`, which owns everything in a
 # single-user instance. It is a manager because there the inspector *is* the
 # project manager, and the admin views must stay reachable by whoever holds the
 # data.
@@ -152,7 +152,7 @@ class RuntimeStore:
     def set_password(self, name: str, password_hash: str) -> None:
         """Change an account's password, logging the new hash.
 
-        The hash is in the log because ``vi rebuild`` reconstructs `users` from
+        The hash is in the log because ``vitool rebuild`` reconstructs `users` from
         it; without this event a rebuild would restore the *previous* password.
         """
         user = self.user(name)
@@ -529,7 +529,7 @@ def write_log_from_db(db_path: str | Path, log_path: str | Path) -> int:
 def rebuild_from_log(log_path: str | Path, db_path: str | Path) -> int:
     """Rebuild a runtime database from a JSONL log alone.
 
-    This is ``vi rebuild``, and the proof that the log really is the record.
+    This is ``vitool rebuild``, and the proof that the log really is the record.
 
     Args:
         log_path: The ``events.jsonl`` to replay.

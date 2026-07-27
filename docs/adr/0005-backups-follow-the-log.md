@@ -5,7 +5,7 @@
 ## Context
 
 [ADR 0003](0003-the-log-is-the-record.md) makes `events.jsonl` the record and
-`vi.sqlite` a materialized view of it: `vi rebuild` reconstructs every table from
+`vi.sqlite` a materialized view of it: `vitool rebuild` reconstructs every table from
 the log alone, so losing the database costs a minute and losing the log costs the
 campaign.
 
@@ -50,13 +50,13 @@ pair therefore *deletes* the judgements the database had and the log did not.
 
 That behaviour is correct and is not being changed: the log is the record, and
 recovery deferring to it is the whole point. What was missing was a way to make
-the log whole first, so `vi rebuild-log` was added — the inverse of `vi rebuild`,
+the log whole first, so `vitool rebuild-log` was added — the inverse of `vitool rebuild`,
 writing `events.jsonl` back out from the `events` table. The documented restore
-order is log, then database, then `vi rebuild-log` **before** the server starts.
+order is log, then database, then `vitool rebuild-log` **before** the server starts.
 
 Two tests pin this: one demonstrates the loss when the server is started
 naively, so the hazard is visible rather than described, and one shows
-`vi rebuild-log` preventing it.
+`vitool rebuild-log` preventing it.
 
 ## Consequences
 
@@ -70,7 +70,7 @@ timer's interval — which is also the bound worth quoting to inspectors.
 
 Restoring is a procedure with an order that must be followed, which is a real
 cost compared with a single `litestream restore`. It is mitigated by the
-procedure being in the README, by `vi rebuild-log` keeping the file it replaces
+procedure being in the README, by `vitool rebuild-log` keeping the file it replaces
 as `events.jsonl.superseded`, and by the recommendation to rehearse a restore
 once before needing one.
 
@@ -80,7 +80,7 @@ Recovery had never worked on a populated database. `rebuild_tables` drops and
 recreates `events`, which `results.event_id` references, so with foreign keys
 enforced the drop failed with `FOREIGN KEY constraint failed` on any database
 holding a judgement — that is, every database worth recovering. It went unnoticed
-because `vi rebuild` writes into a *fresh* file, where `results` is empty, and no
+because `vitool rebuild` writes into a *fresh* file, where `results` is empty, and no
 test exercised in-place recovery against real content. Fixed by suspending
 foreign-key enforcement for the rebuild, which is safe because `replay`
 repopulates both tables from the same log before enforcement returns.

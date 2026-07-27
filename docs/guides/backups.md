@@ -14,10 +14,10 @@ right is the whole guide.
 | File | What it is | If you lose it |
 |---|---|---|
 | `var/events.jsonl` | **The record.** One line per event — every judgement anyone has ever made, appended and never edited. | Gone. Nothing can regenerate it. |
-| `var/vi.sqlite` | A fast **view** of that record, so the page does not re-read a text file for every request. | `vi rebuild` reconstructs it from the log in a minute. |
+| `var/vi.sqlite` | A fast **view** of that record, so the page does not re-read a text file for every request. | `vitool rebuild` reconstructs it from the log in a minute. |
 
 Everything else on the server is replaceable: the code comes from git, the index
-comes from `vi index`, the spectra you still have on the machine you copied them
+comes from `vitool index`, the spectra you still have on the machine you copied them
 from.
 
 > **Why a text file is the source of truth**, rather than the database: a
@@ -98,14 +98,14 @@ sudo nano /etc/litestream.yml          # fill in bucket, endpoint and region
 Then start both:
 
 ```bash
-sudo systemctl enable --now litestream vi-backup.timer
-sudo systemctl start vi-backup.service      # run one copy now rather than waiting
+sudo systemctl enable --now litestream vitool-backup.timer
+sudo systemctl start vitool-backup.service      # run one copy now rather than waiting
 ```
 
 Check both are working — do not assume:
 
 ```bash
-journalctl -u vi-backup.service -n 20
+journalctl -u vitool-backup.service -n 20
 ```
 
 ```
@@ -123,7 +123,7 @@ s3       0e3d5f8a1b2c4d6e  0      12345   2026-07-27T10:14:22Z
 ```
 
 ```bash
-systemctl list-timers vi-backup.timer      # shows the next run
+systemctl list-timers vitool-backup.timer      # shows the next run
 ```
 
 ### One more copy, by hand
@@ -148,7 +148,7 @@ litestream restore -o /srv/vitool/projects/mycampaign/var/vi.sqlite \
     s3://your-bucket/mycampaign/vi.sqlite
 
 # 3. reconcile — BEFORE starting the server
-sudo -u vi /srv/vitool/.venv/bin/vi rebuild-log --project /srv/vitool/projects/mycampaign
+sudo -u vitool /srv/vitool/.venv/bin/vitool rebuild-log --project /srv/vitool/projects/mycampaign
 ```
 
 ### Why step 3 exists
@@ -160,7 +160,7 @@ vitool treats the log as authoritative and rebuilds its tables from it at
 startup. That is correct by design — the log *is* the record — but in this
 situation it would throw those newer judgements away, silently.
 
-`vi rebuild-log` writes the log back out from the database first, so the log is
+`vitool rebuild-log` writes the log back out from the database first, so the log is
 the longer of the two and startup has nothing to discard. It keeps the file it
 replaces as `events.jsonl.superseded`.
 
@@ -182,7 +182,7 @@ aws s3 cp s3://your-bucket/mycampaign/events.jsonl . --endpoint-url "$S3_ENDPOIN
 litestream restore -o vi.sqlite s3://your-bucket/mycampaign/vi.sqlite
 
 # does the restored log rebuild to the same thing?
-vi rebuild --project /srv/vitool/projects/mycampaign --into /tmp/drill/check.sqlite
+vitool rebuild --project /srv/vitool/projects/mycampaign --into /tmp/drill/check.sqlite
 ```
 
 Then compare the judgement count against what the admin view reports. If they
@@ -190,7 +190,7 @@ match, your backups work. If they do not, you have found that out on a Tuesday
 rather than during an emergency.
 
 Also rehearse the awkward case: truncate the copied log by a couple of lines to
-simulate the database being ahead, run `vi rebuild-log --db ... --out ...`, and
+simulate the database being ahead, run `vitool rebuild-log --db ... --out ...`, and
 confirm the log comes back whole. That is the step nobody thinks to practise and
 the one that saves work in a real recovery.
 
@@ -203,4 +203,4 @@ your inspectors.
 
 * [ADR 0005: backups follow the log](../adr/0005-backups-follow-the-log.md)
 * [Explanation: the record](../explanation/the-record.md)
-* [Reference: `vi rebuild` and `vi rebuild-log`](../reference/cli.md)
+* [Reference: `vitool rebuild` and `vitool rebuild-log`](../reference/cli.md)

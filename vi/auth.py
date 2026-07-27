@@ -5,7 +5,7 @@ irreplaceable human labour, so a few properties are worth being deliberate
 about:
 
 * Passwords are hashed with argon2 and never stored or logged in the clear.
-  A password *hash* does go into the event log, because otherwise ``vi rebuild``
+  A password *hash* does go into the event log, because otherwise ``vitool rebuild``
   would silently lose every account.
 * Session tokens are random and stored **hashed**. Reading ``vi.sqlite`` — from
   a backup, a stray copy, a support dump — hands out no live sessions.

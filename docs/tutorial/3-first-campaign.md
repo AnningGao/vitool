@@ -48,10 +48,10 @@ list. Use `"index"` when your `id_list` is a ranking you want followed.
 
 ```bash
 cd ~/campaigns/myproject
-vi adduser ana --project . --role inspector
-vi adduser ben --project . --role inspector
-vi adduser you --project . --role manager
-vi users --project .
+vitool adduser ana --project . --role inspector
+vitool adduser ben --project . --role inspector
+vitool adduser you --project . --role manager
+vitool users --project .
 ```
 
 **Choose long passwords.** Four unrelated words beats a short complicated string,
@@ -132,7 +132,7 @@ Start the server and open **two browsers** — or one normal window and one priv
 window, so the sessions are separate.
 
 ```bash
-vi serve --project . --port 8000
+vitool serve --project . --port 8000
 ```
 
 Sign in as `ana` in one and `ben` in the other, taking 5 sources each.
@@ -168,7 +168,7 @@ Three views:
 ## Step 6 — Get the results out
 
 ```bash
-vi export --project . --out results.csv
+vitool export --project . --out results.csv
 ```
 
 The export carries your `meta_columns` alongside the answers, so it can be joined
@@ -177,8 +177,8 @@ back to your catalogue:
 ```python
 import pandas as pd
 
-vi = pd.read_csv("results.csv")
-vi.head()
+results = pd.read_csv("results.csv")
+results.head()
 #    object_id  user                 ts  event_id       Z   SNR  quality   z_vi
 # 0  3962...      ana  2026-07-27T10:14         7  2.4131  6.2     good  2.4128
 ```
@@ -188,11 +188,11 @@ twice, which is what makes agreement measurable:
 
 ```python
 # Where did two inspectors disagree about quality?
-disagreed = vi.groupby("object_id")["quality"].nunique()
+disagreed = results.groupby("object_id")["quality"].nunique()
 disagreed[disagreed > 1]
 
 # How far apart were their redshifts?
-spread = vi.groupby("object_id")["z_vi"].agg(["mean", "std", "count"])
+spread = results.groupby("object_id")["z_vi"].agg(["mean", "std", "count"])
 spread[spread["count"] > 1].sort_values("std", ascending=False).head()
 ```
 

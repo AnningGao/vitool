@@ -4,7 +4,7 @@
 #
 #   sudo ./deploy/install.sh --domain vi.example.org --project mycampaign
 #
-# It installs packages, creates a `vi` system user, builds a virtualenv, installs
+# It installs packages, creates a `vitool` system user, builds a virtualenv, installs
 # the systemd unit and the Caddy site, opens the firewall, and starts the
 # service. Every step announces itself, so the README can explain what happened
 # and you can re-read it here afterwards.
@@ -14,7 +14,7 @@
 # it again rather than unpicking anything.
 #
 # It deliberately does NOT do two things, both of which need a human:
-#   * create accounts   — the password prompt is interactive (`vi adduser`)
+#   * create accounts   — the password prompt is interactive (`vitool adduser`)
 #   * write S3 credentials — secrets should not come from a script in a repo
 # It prints the exact commands for both at the end.
 
@@ -24,7 +24,7 @@ DOMAIN=""
 PROJECT=""
 PORT=8000
 INSTALL_DIR="/srv/vitool"
-SERVICE_USER="vi"
+SERVICE_USER="vitool"
 # Bump as new releases appear: https://github.com/benbjohnson/litestream/releases
 LITESTREAM_VERSION="0.3.13"
 
@@ -131,7 +131,7 @@ else
 fi
 
 # ---------------------------------------------------------------------------
-say "4/9  The 'vi' service account"
+say "4/9  The 'vitool' service account"
 # ---------------------------------------------------------------------------
 # A system account with no login shell and no home directory: if the application
 # is ever compromised, what the attacker gets is an account that can read the
@@ -177,14 +177,14 @@ note "ownership set to $SERVICE_USER"
 say "6/9  systemd service"
 # ---------------------------------------------------------------------------
 sed -e "s|@PROJECT@|$PROJECT|g" -e "s|8000|$PORT|g" \
-	"$REPO_DIR/deploy/vi.service" > /etc/systemd/system/vi.service
+	"$REPO_DIR/deploy/vitool.service" > /etc/systemd/system/vitool.service
 mkdir -p /etc/vitool
-for unit in vi-backup.service vi-backup.timer; do
+for unit in vitool-backup.service vitool-backup.timer; do
 	sed -e "s|@PROJECT@|$PROJECT|g" "$REPO_DIR/deploy/$unit" > "/etc/systemd/system/$unit"
 done
 sed -e "s|@PROJECT@|$PROJECT|g" "$REPO_DIR/deploy/litestream.yml" > /etc/litestream.yml
 systemctl daemon-reload
-note "installed vi.service, vi-backup.service, vi-backup.timer and /etc/litestream.yml"
+note "installed vitool.service, vitool-backup.service, vitool-backup.timer and /etc/litestream.yml"
 
 # ---------------------------------------------------------------------------
 say "7/9  Caddy site for $DOMAIN"
@@ -218,18 +218,18 @@ if [[ ! -f "$VAR_DIR/index.sqlite" ]]; then
   empty campaign is a mistake, not a state to serve. Put your spectra on this
   machine, point $PROJECT_DIR/project.toml at them, then:
 
-      sudo -u $SERVICE_USER $INSTALL_DIR/.venv/bin/vi index --project $PROJECT_DIR
-      sudo systemctl enable --now vi
+      sudo -u $SERVICE_USER $INSTALL_DIR/.venv/bin/vitool index --project $PROJECT_DIR
+      sudo systemctl enable --now vitool
 
 EOF
 else
-	systemctl enable --now vi
+	systemctl enable --now vitool
 	systemctl reload caddy || systemctl restart caddy
 	sleep 2
 	if curl -fsS "http://127.0.0.1:$PORT/healthz" >/dev/null; then
 		note "the service is up and answering on 127.0.0.1:$PORT"
 	else
-		warn "the service did not answer. Look at:  journalctl -u vi -n 50"
+		warn "the service did not answer. Look at:  journalctl -u vitool -n 50"
 	fi
 fi
 
@@ -241,7 +241,7 @@ Two things are left, both needing you rather than a script:
 
   1. Create accounts (you will be prompted for each password):
 
-       sudo -u $SERVICE_USER $INSTALL_DIR/.venv/bin/vi adduser you \\
+       sudo -u $SERVICE_USER $INSTALL_DIR/.venv/bin/vitool adduser you \\
            --project $PROJECT_DIR --role manager
 
   2. Turn on backups. Write /etc/vitool/backup.env, mode 600:
@@ -256,12 +256,12 @@ Two things are left, both needing you rather than a script:
      bucket and endpoint in /etc/litestream.yml, then:
 
        sudo chmod 600 /etc/vitool/*.env
-       sudo systemctl enable --now litestream vi-backup.timer
+       sudo systemctl enable --now litestream vitool-backup.timer
 
 Then open https://$DOMAIN in a browser and sign in.
 
 Useful afterwards:
-  systemctl status vi          is it running
-  journalctl -u vi -f          what it is doing
-  systemctl restart vi         restart (returns every in-flight batch to the pool)
+  systemctl status vitool          is it running
+  journalctl -u vitool -f          what it is doing
+  systemctl restart vitool         restart (returns every in-flight batch to the pool)
 EOF

@@ -46,7 +46,7 @@ Rate limiting means about five tries a minute, not unlimited. That is the
 difference between a password being guessable and not — but only if the password
 is good.
 
-`vi adduser` accepts **any non-empty password**. Nothing stops someone choosing
+`vitool adduser` accepts **any non-empty password**. Nothing stops someone choosing
 `ana`.
 
 **What to do.** Generate passwords yourself:
@@ -118,7 +118,7 @@ text editor rather than double-clicking into Excel.
 
 ```python
 import pandas as pd
-vi = pd.read_csv("results.csv")     # pandas does not evaluate formulas
+results = pd.read_csv("results.csv")     # pandas does not evaluate formulas
 ```
 
 ### 5. Your backups becoming the attack
@@ -173,9 +173,9 @@ Being clear about the boundary:
 
 ## If you think something has happened
 
-1. `journalctl -u vi -n 200` and `journalctl -u caddy -n 200` — look for repeated
+1. `journalctl -u vitool -n 200` and `journalctl -u caddy -n 200` — look for repeated
    401 or 429 responses from one address.
-2. `vi users --project P` — check the account list is what you expect.
+2. `vitool users --project P` — check the account list is what you expect.
 3. `grep user_add var/events.jsonl` — every account creation is in the record,
    permanently. An account that appears here and not in your notes is worth
    asking about.

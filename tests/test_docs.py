@@ -116,7 +116,7 @@ def test_the_cli_scan_works() -> None:
 
 def test_every_command_is_documented() -> None:
     documented = (DOCS / "reference" / "cli.md").read_text()
-    missing = sorted(f"vi {c}" for c in cli_commands() if f"vi {c}" not in documented)
+    missing = sorted(f"vitool {c}" for c in cli_commands() if f"vitool {c}" not in documented)
     assert not missing, f"absent from reference/cli.md: {missing}"
 
 

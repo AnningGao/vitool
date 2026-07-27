@@ -162,7 +162,7 @@ def test_a_corrupt_line_in_the_middle_is_an_error(tmp_path: Path) -> None:
 
 
 def test_two_processes_can_append_to_one_log(tmp_path: Path) -> None:
-    """``vi adduser`` is expected to run against a live server.
+    """``vitool adduser`` is expected to run against a live server.
 
     Two independent ``EventLog`` objects stand in for the two processes. Each
     caches its own next id, so without the lock and the size check they would

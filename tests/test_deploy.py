@@ -143,13 +143,13 @@ def exec_start(unit: str) -> list[str]:
 
 
 def test_the_unit_invokes_a_command_line_the_cli_accepts() -> None:
-    """The unit is the only caller of `vi serve` nobody runs by hand.
+    """The unit is the only caller of `vitool serve` nobody runs by hand.
 
     A renamed flag would be caught immediately anywhere else and here only by
     the service failing to start on the server, which is the worst place to
     find out.
     """
-    argv = exec_start("vi.service")[1:]  # drop the interpreter path
+    argv = exec_start("vitool.service")[1:]  # drop the interpreter path
     argv = [arg.replace("@PROJECT@", "demo") for arg in argv]
     args = build_parser().parse_args(argv)
     assert args.command == "serve"
@@ -158,14 +158,14 @@ def test_the_unit_invokes_a_command_line_the_cli_accepts() -> None:
 
 
 def test_the_unit_may_only_write_the_project_var_directory() -> None:
-    unit = read("vi.service")
+    unit = read("vitool.service")
     assert "ProtectSystem=strict" in unit
     writable = re.findall(r"^ReadWritePaths=(.+)$", unit, re.M)
     assert writable == ["/srv/vitool/projects/@PROJECT@/var"], writable
 
 
 def test_the_unit_does_not_run_as_root() -> None:
-    assert "User=vi" in read("vi.service")
+    assert "User=vitool\n" in read("vitool.service")
 
 
 # --------------------------------------------------------------------------
@@ -175,7 +175,7 @@ def test_the_unit_does_not_run_as_root() -> None:
 
 def test_caddy_proxies_to_the_port_the_service_binds() -> None:
     """Two files, one number. They are edited months apart."""
-    served = exec_start("vi.service")
+    served = exec_start("vitool.service")
     port = served[served.index("--port") + 1]
     proxied = re.search(r"reverse_proxy\s+127\.0\.0\.1:(\d+)", read("Caddyfile"))
     assert proxied is not None, "the Caddyfile does not proxy to loopback"
@@ -183,8 +183,8 @@ def test_caddy_proxies_to_the_port_the_service_binds() -> None:
 
 
 def test_the_timer_and_the_backup_service_refer_to_each_other() -> None:
-    assert "Unit=vi-backup.service" in read("vi-backup.timer")
-    assert (DEPLOY / "vi-backup.service").is_file()
+    assert "Unit=vitool-backup.service" in read("vitool-backup.timer")
+    assert (DEPLOY / "vitool-backup.service").is_file()
 
 
 def test_the_backup_snapshots_under_the_same_lock_the_writer_takes() -> None:
@@ -195,7 +195,7 @@ def test_the_backup_snapshots_under_the_same_lock_the_writer_takes() -> None:
     locally before uploading so an inspector's submit never waits on the
     network.
     """
-    service = read("vi-backup.service")
+    service = read("vitool-backup.service")
     assert "flock --shared" in service
     lock_at = service.index("flock --shared")
     upload_at = service.index("aws s3 cp")
@@ -207,7 +207,7 @@ def test_the_backup_snapshots_under_the_same_lock_the_writer_takes() -> None:
 
 @pytest.mark.parametrize(
     "name",
-    ["Caddyfile", "vi.service", "litestream.yml", "vi-backup.service", "vi-backup.timer",
+    ["Caddyfile", "vitool.service", "litestream.yml", "vitool-backup.service", "vitool-backup.timer",
      "install.sh"],
 )
 def test_the_deploy_files_exist_and_say_something(name: str) -> None:
@@ -259,10 +259,10 @@ def test_the_installer_is_shellcheck_clean() -> None:
 
 @pytest.mark.skipif(shutil.which("systemd-analyze") is None, reason="systemd is not available")
 def test_the_units_parse(tmp_path: Path) -> None:
-    for name in ("vi.service", "vi-backup.service", "vi-backup.timer"):
+    for name in ("vitool.service", "vitool-backup.service", "vitool-backup.timer"):
         (tmp_path / name).write_text(read(name).replace("@PROJECT@", "demo"))
     result = subprocess.run(
-        ["systemd-analyze", "verify", str(tmp_path / "vi-backup.timer")],
+        ["systemd-analyze", "verify", str(tmp_path / "vitool-backup.timer")],
         capture_output=True,
         text=True,
         check=False,
@@ -270,7 +270,7 @@ def test_the_units_parse(tmp_path: Path) -> None:
     # Complaints about other units already on this machine are not ours.
     ours = [
         line for line in result.stderr.splitlines()
-        if "vi-backup" in line or "vi.service" in line
+        if "vitool-backup" in line or "vitool.service" in line
     ]
     assert not ours, "\n".join(ours)
 
@@ -309,7 +309,7 @@ def test_healthz_leaks_nothing(make_project: ProjectFactory) -> None:
 
 
 # --------------------------------------------------------------------------
-# vi rebuild-log — the restore path
+# vitool rebuild-log — the restore path
 # --------------------------------------------------------------------------
 
 
@@ -353,7 +353,7 @@ def test_rebuild_log_reproduces_the_log_byte_for_byte(campaign, tmp_path: Path) 
 
 
 def test_rebuild_log_survives_a_round_trip_through_rebuild(campaign, tmp_path: Path) -> None:  # type: ignore[no-untyped-def]
-    """log -> vi rebuild -> vi rebuild-log is the identity."""
+    """log -> vitool rebuild -> vitool rebuild-log is the identity."""
     config, _store = campaign
     original = Path(config.store.log).read_bytes()
 
@@ -406,7 +406,7 @@ def test_starting_up_with_a_log_behind_the_database_discards_events(campaign) ->
 
 
 def test_rebuild_log_first_is_what_saves_them(campaign) -> None:  # type: ignore[no-untyped-def]
-    """The documented recovery order, and the reason `vi rebuild-log` exists."""
+    """The documented recovery order, and the reason `vitool rebuild-log` exists."""
     config, store = campaign
     total = len(Path(config.store.log).read_text().strip().splitlines())
     kept = restore_with_a_stale_log(config, store)

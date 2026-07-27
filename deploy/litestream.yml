@@ -6,9 +6,9 @@
 # READ THIS BEFORE TRUSTING IT (docs/adr/0005):
 #
 #   vi.sqlite is NOT the record. events.jsonl is. The database is a materialized
-#   view that `vi rebuild` can reconstruct from the log at any time.
+#   view that `vitool rebuild` can reconstruct from the log at any time.
 #
-# So this file is half the backup. The other half is vi-backup.timer, which
+# So this file is half the backup. The other half is vitool-backup.timer, which
 # copies events.jsonl to the same bucket every minute. Configure both, or you
 # are continuously protecting the derived copy and not the original.
 #

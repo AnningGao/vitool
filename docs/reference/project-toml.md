@@ -59,7 +59,7 @@ inspected in. A list sorted by anomaly rank is worked through in rank order.
 |---|---|---|
 | `path` | string | `"var/index.sqlite"` |
 
-Derived state — `vi index` regenerates it at any time.
+Derived state — `vitool index` regenerates it at any time.
 
 ---
 
@@ -133,7 +133,7 @@ Where the record lives.
 | Key | Type | Default | Notes |
 |---|---|---|---|
 | `log` | string | `"var/events.jsonl"` | **The record.** Back this up. |
-| `db` | string | `"var/vi.sqlite"` | A materialized view of the log; `vi rebuild` regenerates it. |
+| `db` | string | `"var/vi.sqlite"` | A materialized view of the log; `vitool rebuild` regenerates it. |
 
 ---
 

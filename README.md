@@ -35,10 +35,10 @@ measuring agreement, serving it over the web — is what the tool provides.
 ```bash
 pip install -e ".[dev]"
 
-vi demo-data --out projects/example/var/demo.fits --n 50   # synthetic spectra
-vi index     --project projects/example                     # catalogue them
-vi adduser you --project projects/example --role manager
-vi serve     --project projects/example --port 8000
+vitool demo-data --out projects/example/var/demo.fits --n 50   # synthetic spectra
+vitool index     --project projects/example                     # catalogue them
+vitool adduser you --project projects/example --role manager
+vitool serve     --project projects/example --port 8000
 ```
 
 Open <http://127.0.0.1:8000>, sign in, and drag the red line.

@@ -261,7 +261,7 @@ Zoom and drag: **under 1 ms, zero requests**.
 
 ## 7. Data model
 
-### 7.1 `var/index.sqlite` — built offline by `vi index`
+### 7.1 `var/index.sqlite` — built offline by `vitool index`
 
 | Table | Columns |
 |---|---|
@@ -282,7 +282,7 @@ Zoom and drag: **under 1 ms, zero requests**.
 - `events` is **append-only**. Never issue `UPDATE` or `DELETE` against it.
 - Every event is written to `var/events.jsonl` (append, `fsync`) **and** to the
   `events` table. If the SQLite file is lost or corrupted, the entire state
-  must be reconstructible from the JSONL log alone. Provide `vi rebuild` that
+  must be reconstructible from the JSONL log alone. Provide `vitool rebuild` that
   does exactly this, and a test that proves it.
 - "Undo" is an appended event with `kind="revert"` referencing a prior event
   id, followed by re-materializing `results`. The original record is never
@@ -340,7 +340,7 @@ vi/
 ├── vi/
 │   ├── __init__.py
 │   ├── app.py              # FastAPI assembly
-│   ├── cli.py              # vi index | vi adduser | vi serve | vi rebuild | vi export
+│   ├── cli.py              # vitool index | vitool adduser | vitool serve | vitool rebuild | vitool export
 │   ├── config.py           # project.toml parsing and validation
 │   ├── spec.py             # PlotSpec, Trace, VLine, Readout, serialization
 │   ├── plugin.py           # dynamic import of loader.py / plotter.py, error isolation
@@ -369,7 +369,7 @@ vi/
 ├── tests/
 └── deploy/
     ├── Caddyfile
-    └── vi.service
+    └── vitool.service
 ```
 
 ---
@@ -395,7 +395,7 @@ on the hundredth object.
 Implement in these phases. Stop at the end of each phase and report.
 
 **Phase 1 — single-user core, localhost, no authentication.**
-`vi index` over a directory of FITS files; `vi serve --project projects/example`;
+`vitool index` over a directory of FITS files; `vitool serve --project projects/example`;
 a browser page that loads one object, renders the traces with uPlot, supports
 zoom, and supports dragging the vertical line with a live readout box.
 *Acceptance:* dragging the line updates all readout fields continuously with no
@@ -403,13 +403,13 @@ network request (verify in the network panel); zoom and reset work.
 
 **Phase 2 — event log, cursor, resumability.**
 Annotation form from `project.toml`, keyboard shortcuts, `POST /api/result`,
-append-only JSONL, `vi rebuild`, forward/backward navigation, prefetch.
+append-only JSONL, `vitool rebuild`, forward/backward navigation, prefetch.
 *Acceptance:* kill the server mid-session, restart, and resume at exactly the
-right object with all prior results intact; `vi rebuild` from JSONL alone
+right object with all prior results intact; `vitool rebuild` from JSONL alone
 reproduces `vi.sqlite` byte-equivalently in content.
 
 **Phase 3 — multi-user.**
-`vi adduser`, argon2, session cookies, per-user assignment, admin view,
+`vitool adduser`, argon2, session cookies, per-user assignment, admin view,
 revert, export.
 *Acceptance:* two browsers, two users, simultaneous annotation, no interference;
 manager can see and revert either user's records.

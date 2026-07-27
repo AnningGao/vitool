@@ -28,7 +28,7 @@ dev = [
 ]
 
 [project.scripts]
-vi = "vi.cli:main"
+vitool = "vi.cli:main"
 
 [tool.setuptools.packages.find]
 include = ["vi*"]
