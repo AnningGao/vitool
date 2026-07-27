@@ -509,10 +509,11 @@ plus pennies for backup storage. Any Debian 12 or Ubuntu 22.04+ image works.
 
 This is the step people discover too late, so it comes first.
 
-**Your spectra almost certainly do not fit on a VPS.** The bundled DESI project
-reads a 136 GB survey file; a VPS has 25–80 GB of disk. But a campaign is not a
-survey: `projects/desi` inspects **200 objects out of 1.44 million rows**. Those
-200 spectra are about **20 MB**.
+**Your spectra almost certainly do not fit on a VPS.** A VPS has 25–80 GB of
+disk, and survey files are far larger than that — the DESI Iron file one of
+these campaigns reads is 136 GB. But a campaign is not a survey: that one
+inspects **200 objects out of 1.44 million rows**, and those 200 spectra are
+about **20 MB**.
 
 So on the machine where the big file lives (an HPC system, in our case), write a
 new FITS containing only your campaign's objects. It must keep:
@@ -552,7 +553,7 @@ in a way that is hard to read.
 ssh you@your-server
 git clone https://github.com/your-org/vitool.git
 cd vitool
-sudo ./deploy/install.sh --domain vi.example.org --project desi
+sudo ./deploy/install.sh --domain vi.example.org --project mycampaign
 ```
 
 It prints each step. In order, it:
@@ -576,10 +577,10 @@ campaign lives.
 Now put the data in place and build the index:
 
 ```bash
-sudo mv /tmp/campaign-spectra.fits /srv/vitool/projects/desi/
-sudo -u vi nano /srv/vitool/projects/desi/project.toml   # set glob to the new file
-sudo -u vi /srv/vitool/.venv/bin/vi index --project /srv/vitool/projects/desi
-# indexing project 'desi-iron' from 1 file(s)
+sudo mv /tmp/campaign-spectra.fits /srv/vitool/projects/mycampaign/
+sudo -u vi nano /srv/vitool/projects/mycampaign/project.toml   # set glob to the new file
+sudo -u vi /srv/vitool/.venv/bin/vi index --project /srv/vitool/projects/mycampaign
+# indexing project 'mycampaign' from 1 file(s)
 # wrote 200 objects to .../var/index.sqlite      <- the number you expect
 sudo systemctl enable --now vi
 ```
@@ -592,9 +593,9 @@ so. You will be asked for each password twice.
 
 ```bash
 cd /srv/vitool
-sudo -u vi .venv/bin/vi adduser you  --project projects/desi --role manager
-sudo -u vi .venv/bin/vi adduser ana  --project projects/desi --role inspector
-sudo -u vi .venv/bin/vi adduser ben  --project projects/desi --role inspector
+sudo -u vi .venv/bin/vi adduser you  --project projects/mycampaign --role manager
+sudo -u vi .venv/bin/vi adduser ana  --project projects/mycampaign --role inspector
+sudo -u vi .venv/bin/vi adduser ben  --project projects/mycampaign --role inspector
 ```
 
 New inspectors can be added later **while the server is running** — no restart,
@@ -650,7 +651,7 @@ sudo nano /etc/litestream.yml        # fill in bucket, endpoint and region
 sudo systemctl enable --now litestream vi-backup.timer
 sudo systemctl start vi-backup.service      # run one now rather than waiting
 journalctl -u vi-backup.service -n 5        # should end without an error
-litestream snapshots /srv/vitool/projects/desi/var/vi.sqlite
+litestream snapshots /srv/vitool/projects/mycampaign/var/vi.sqlite
 ```
 
 Also copy the project directory and your subset FITS somewhere once. They never
@@ -664,15 +665,15 @@ first, then the database, then reconcile:
 
 ```bash
 # 1. the record
-aws s3 cp s3://your-bucket/desi/events.jsonl \
-    /srv/vitool/projects/desi/var/events.jsonl --endpoint-url "$S3_ENDPOINT"
+aws s3 cp s3://your-bucket/mycampaign/events.jsonl \
+    /srv/vitool/projects/mycampaign/var/events.jsonl --endpoint-url "$S3_ENDPOINT"
 
 # 2. the database
-litestream restore -o /srv/vitool/projects/desi/var/vi.sqlite \
-    s3://your-bucket/desi/vi.sqlite
+litestream restore -o /srv/vitool/projects/mycampaign/var/vi.sqlite \
+    s3://your-bucket/mycampaign/vi.sqlite
 
 # 3. reconcile, BEFORE starting the server
-sudo -u vi /srv/vitool/.venv/bin/vi rebuild-log --project /srv/vitool/projects/desi
+sudo -u vi /srv/vitool/.venv/bin/vi rebuild-log --project /srv/vitool/projects/mycampaign
 ```
 
 Why step 3: Litestream replicates the database every few seconds, while the log

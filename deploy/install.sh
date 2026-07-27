@@ -2,7 +2,7 @@
 #
 # One-command server setup for vitool on a fresh Debian 12 or Ubuntu 22.04+ VPS.
 #
-#   sudo ./deploy/install.sh --domain vi.example.org --project desi
+#   sudo ./deploy/install.sh --domain vi.example.org --project mycampaign
 #
 # It installs packages, creates a `vi` system user, builds a virtualenv, installs
 # the systemd unit and the Caddy site, opens the firewall, and starts the
@@ -40,7 +40,7 @@ usage() {
 usage: sudo ./deploy/install.sh --domain <domain> --project <name> [--port N]
 
   --domain   the domain name pointing at this server, e.g. vi.example.org
-  --project  the project directory under projects/, e.g. desi
+  --project  the project directory under projects/, e.g. mycampaign
   --port     the loopback port vitool listens on (default 8000)
 EOF
 }

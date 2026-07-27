@@ -13,6 +13,13 @@ The headline requirement — *dragging the line updates every readout continuous
 with no network request* — is about what a browser does, so it is checked by
 hand. It takes two minutes.
 
+**A note on `projects/desi/`.** Several checks below use it, because a synthetic
+spectrum cannot show you whether real sky-subtraction residuals are handled or
+whether 7781 pixels still drag smoothly. It is a **local** project and is not in
+the repository — campaigns are not the tool's to carry (see `.gitignore`). On a
+machine without it, run those checks against `projects/example/` and take the
+performance numbers as unmeasured.
+
 ## Setup
 
 ```bash
@@ -101,8 +108,8 @@ this automatically; otherwise `ssh -L 8000:127.0.0.1:8000 you@host`). Open
    - [ ] `vi serve` refuses to start and prints the traceback. A broken project
          should fail at startup, not on somebody's hundredth spectrum.
 
-9. **Real data** (this cluster only). `projects/desi/` points at the DESI Iron
-   file with a 200-target list.
+9. **Real data** (this cluster only, and needs the local `projects/desi/`, which
+   points at the DESI Iron file with a 200-target list).
 
    ```bash
    vi index --project projects/desi

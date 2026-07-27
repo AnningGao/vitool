@@ -6,7 +6,22 @@
 # here because a growing log does not belong in git, NOT because it is
 # disposable. Back it up: see the deployment section of README.md.
 var/
-projects/*/var/
+
+# Campaigns are yours, not the tool's.
+#
+# A project directory is science configuration — which spectra, which form,
+# which lines — so it belongs wherever you keep your own work, not in this
+# repository's history. `--project` takes any path, so a project need not live
+# here at all; keeping one here is a convenience for local work.
+#
+# `example` is the exception: the quickstart and the tests refer to it, so it
+# ships with the tool.
+#
+# CAREFUL: a project kept here is ignored, not protected. `git clean -fdx`
+# deletes ignored files, `var/events.jsonl` among them. If a campaign matters,
+# keep it outside the repository.
+projects/*
+!projects/example
 
 __pycache__/
 *.py[cod]
