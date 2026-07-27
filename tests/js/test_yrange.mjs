@@ -132,13 +132,13 @@ function gaussian(y, centre, width, amplitude) {
   check('an all-null series does not throw', Number.isFinite(allNull.min));
 }
 
-// -- cost, on a real DESI array size --------------------------------------
+// -- cost, at a realistic array size ---------------------------------------
 {
-  const y = gaussian(continuum(7781), 3000, 20, 30);
+  const y = gaussian(continuum(8000), 3000, 20, 30);
   const start = process.hrtime.bigint();
-  for (let i = 0; i < 200; i += 1) robustYRange([y, y], 0, 7780, OPTS);
+  for (let i = 0; i < 200; i += 1) robustYRange([y, y], 0, 7999, OPTS);
   const per = Number(process.hrtime.bigint() - start) / 200 / 1e6;
-  check(`two 7781-px series cost ${per.toFixed(2)} ms per zoom`, per < 20);
+  check(`two 8000-px series cost ${per.toFixed(2)} ms per zoom`, per < 20);
 }
 
 // -- the window uPlot is moving to, not the one it is still on ------------

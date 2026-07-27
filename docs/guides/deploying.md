@@ -158,19 +158,20 @@ far more than this needs. Any **Debian 12** or **Ubuntu 22.04+** image works.
 This is the step people discover too late, so it comes first.
 
 **Your spectra almost certainly do not fit on a VPS.** A VPS has 25–80 GB of
-disk; survey files are far larger. The DESI Iron file one of these campaigns
-reads is **136 GB**.
+disk, while a survey's coadded spectra can run to hundreds of GB.
 
-But a campaign is not a survey. That one inspects **200 objects out of 1.44
-million rows** — and those 200 spectra are about **20 MB**.
+But a campaign is not a survey. Inspecting a few hundred objects out of a file
+holding millions is normal, and a few hundred spectra of a few thousand pixels
+each is a few tens of megabytes — small enough to copy in a minute.
 
 So on the machine where the big file lives (an HPC system, typically), write a
 new FITS containing only your campaign's objects. It must keep:
 
 * the **id column** named in `[data] id_column`, with the same values;
-* the **HDU layout your `loader.py` expects** — for a DESI-style project, a
-  catalogue table, a shared wavelength grid, and row-aligned `FLUX` / `IVAR`
-  images.
+* the **HDU layout your `loader.py` expects** — for the layout used in
+  [the tutorial](../tutorial/2-your-own-data.md#step-2--describe-your-data), a
+  catalogue table, a shared wavelength grid, and row-aligned flux and inverse
+  variance images.
 
 Nothing else has to match. Row numbers may change, because `vitool index` records
 wherever each object actually ended up.

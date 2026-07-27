@@ -111,8 +111,8 @@ id_list = "targets.txt"     # one id per line
 
 The **order of that file is the order they are inspected in**. If it is sorted by
 anomaly rank or by priority, the campaign is worked through in that order. This
-is what makes a 1.4-million-row survey practical: you inspect the two hundred
-targets you actually care about.
+is what makes a survey of millions of rows practical: you inspect the few
+hundred targets you actually care about.
 
 ## Step 3 — Write `loader.py`
 
@@ -147,7 +147,7 @@ What you are given:
 | `ctx.index.lookup(id)` | An `IndexRow`: `.id`, `.path`, `.hdu`, `.row`, `.order_index`, `.meta` |
 | `row.row` | The row number in the file — the number you index the image HDUs with |
 | `row.meta` | Your `meta_columns`, as a dict |
-| `ctx.open(path)` | An open `fitsio.FITS` handle. **Do not close it** — it is pooled and reused across objects, because reopening a 100 GB file per spectrum is what makes a tool feel slow |
+| `ctx.open(path)` | An open `fitsio.FITS` handle. **Do not close it** — it is pooled and reused across objects, because reopening a very large file once per spectrum is what makes a tool feel slow |
 
 The returned dictionary is **opaque to vitool**. It is handed straight to
 `plot()`. Put whatever you need in it.
@@ -221,7 +221,13 @@ The full list of classes and fields is in
 
 A redshift read from a single line is only as good as your identification of that
 line. A **line group** is a set of features given at *rest* wavelength that share
-one redshift and move together:
+one redshift and move together.
+
+> The example below uses quasar emission lines, because that is a case where the
+> problem bites hardest. Nothing about the mechanism is specific to quasars — a
+> group is any set of features at known rest wavelengths that must move as one:
+> galaxy emission lines, stellar absorption lines, an intervening absorption
+> system, or a set of your own choosing.
 
 ```python
 from vi.spec import GroupLine, PlotSpec, Readout, VGroup
@@ -320,15 +326,16 @@ So the loop is: edit, `Ctrl-C`, `vitool serve` again, reload the browser.
 
 Badly subtracted sky lines leave spikes one or two pixels wide and tens to
 hundreds of times the continuum. Scaling the y axis to those spikes squashes the
-whole spectrum into the bottom row of pixels — on real DESI data the worst case
-measured wasted **47×** the plot height.
+whole spectrum into the bottom row of pixels. In a survey sample this was
+measured on, the worst case wasted a factor of tens of the plot height — the
+spectrum was a flat line along the bottom.
 
 vitool clips them by default. The rule: the y range comes from a percentile of
 the visible samples, but is **never allowed to fall inside the extremes of the
 median-filtered spectrum**. A sky residual is narrower than the filter and
 vanishes from it; any feature resolved across `clip_window` pixels survives and
-therefore stays on screen. Over 1500 random DESI spectra this hid a
-median-filtered feature in **0.0%** of them.
+therefore stays on screen. Over a sample of some 1500 spectra, this hid a
+median-filtered feature in **none** of them.
 
 Clipped samples are still drawn and still readable under the cursor — only the
 axis ignores them, and the header says how many are off-scale, so nothing is

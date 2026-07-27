@@ -48,8 +48,8 @@ meta_columns = ["Z", "SNR", "ZWARN"]
 ```
 
 `id_list` is what makes a large survey practical: a campaign covers a few hundred
-targets, not 1.4 million, and the order of that file is the order they are
-inspected in. A list sorted by anomaly rank is worked through in rank order.
+targets, not the millions a survey may hold, and the order of that file is the
+order they are inspected in. A list sorted by anomaly rank is worked through in rank order.
 
 ---
 

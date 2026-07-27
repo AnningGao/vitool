@@ -53,9 +53,9 @@ class DataConfig:
     Attributes:
         paths: FITS files matched by the configured ``glob``, sorted.
         table_hdu: The HDU whose *rows* define objects. A loader is free to read
-            other HDUs at the same row number — in the DESI layout the catalog
-            table is HDU 1 while flux and ivar are the row-aligned image HDUs 3
-            and 4.
+            other HDUs at the same row number — in a typical survey layout the
+            catalog table is HDU 1 while flux and ivar are the row-aligned image
+            HDUs 3 and 4.
         id_column: Column of ``table_hdu`` holding the object identifier.
         id_list: Optional file of identifiers, one per line, restricting which
             rows are indexed.

@@ -13,12 +13,13 @@ The headline requirement — *dragging the line updates every readout continuous
 with no network request* — is about what a browser does, so it is checked by
 hand. It takes two minutes.
 
-**A note on `projects/desi/`.** Several checks below use it, because a synthetic
-spectrum cannot show you whether real sky-subtraction residuals are handled or
-whether 7781 pixels still drag smoothly. It is a **local** project and is not in
-the repository — campaigns are not the tool's to carry (see `.gitignore`). On a
-machine without it, run those checks against `projects/example/` and take the
-performance numbers as unmeasured.
+**A note on the real-data checks.** Several checks below need a project built
+on actual survey spectra, referred to here as `projects/real/`, because a
+synthetic spectrum cannot show you whether genuine sky-subtraction residuals are
+handled or whether several thousand pixels still drag smoothly. Such a project is
+local to whoever set it up and is not in the repository — campaigns are not the
+tool's to carry (see `.gitignore`). Without one, run those checks against
+`projects/example/` and treat the performance numbers as unmeasured.
 
 ## Setup
 
@@ -57,8 +58,9 @@ this automatically; otherwise `ssh -L 8000:127.0.0.1:8000 you@host`). Open
    - [ ] The line stays at the same *wavelength* across zooms (it moves on
          screen, not in data coordinates), and hides when scrolled out of view.
 
-4. **Spike clipping.** On `projects/desi/` the first 60 objects were chosen for
-   the worst sky-subtraction residuals; the worst shrinks the y range 47×.
+4. **Spike clipping.** Best checked on a set of objects chosen for bad
+   sky-subtraction residuals, where the clip shrinks the y range by a large
+   factor.
    - [ ] The spectrum fills the plot rather than sitting flat along the bottom.
    - [ ] The header reads "N of M samples off-scale" whenever the clip bites.
    - [ ] `c` turns it off: the axis jumps to the raw range and the spectrum
@@ -68,7 +70,7 @@ this automatically; otherwise `ssh -L 8000:127.0.0.1:8000 you@host`). Open
    - [ ] Zoom into a region containing no spike: the off-scale count drops to
          zero, because only the visible window counts.
 
-5. **Line groups** (`projects/desi/`, two groups: solid **QSO**, dashed **Absorber**).
+5. **Line groups** (`projects/real/`, two groups: solid **QSO**, dashed **Absorber**).
    - [ ] Dragging any QSO line moves all six at once; they never change their
          wavelength ratios, and the grabbed line stays exactly under the pointer.
    - [ ] The group's `z` readout and its chip both update continuously. Zero requests.
@@ -108,18 +110,20 @@ this automatically; otherwise `ssh -L 8000:127.0.0.1:8000 you@host`). Open
    - [ ] `vitool serve` refuses to start and prints the traceback. A broken project
          should fail at startup, not on somebody's hundredth spectrum.
 
-9. **Real data** (this cluster only, and needs the local `projects/desi/`, which
-   points at the DESI Iron file with a 200-target list).
+9. **Real data** (needs a local `projects/real/` pointing at actual survey
+   spectra — see the note at the top).
 
    ```bash
-   vitool index --project projects/desi
-   vitool serve --project projects/desi --port 8000
+   vitool index --project projects/real
+   vitool serve --project projects/real --port 8000
    ```
 
-   - [ ] 7781-pixel spectra with two line groups: a solid **QSO** group of six
-         emission lines and a dashed **Absorber** group of three.
+   - [ ] Spectra of several thousand pixels, with two line groups: a solid
+         **QSO** group of six emission lines and a dashed **Absorber** group of
+         three.
    - [ ] Dragging is still visibly instantaneous at that array size.
-   - [ ] Per object: ~91 KiB and a few milliseconds server-side.
+   - [ ] Per object: of order a hundred kilobytes and a few milliseconds
+         server-side.
 
 ## Phase 2 — the record
 
@@ -154,7 +158,7 @@ this automatically; otherwise `ssh -L 8000:127.0.0.1:8000 you@host`). Open
 14. **Rebuild (§12 acceptance).**
 
     ```bash
-    vitool rebuild --project projects/desi --into /tmp/check.sqlite
+    vitool rebuild --project projects/real --into /tmp/check.sqlite
     ```
 
     - [ ] Every table in `/tmp/check.sqlite` matches the live `vi.sqlite`
@@ -166,10 +170,10 @@ Set up two accounts and a manager, then open two browsers (or one plus a private
 window, so the sessions are separate):
 
 ```bash
-vitool adduser ana --project projects/desi --role inspector
-vitool adduser ben --project projects/desi --role inspector
-vitool adduser mgr --project projects/desi --role manager
-vitool serve --project projects/desi --port 8000
+vitool adduser ana --project projects/real --role inspector
+vitool adduser ben --project projects/real --role inspector
+vitool adduser mgr --project projects/real --role manager
+vitool serve --project projects/real --port 8000
 ```
 
 15. **Signing in hands out work.**
@@ -212,11 +216,11 @@ vitool serve --project projects/desi --port 8000
 20. **`vitool adduser` against a live server.** Without stopping it:
 
     ```bash
-    vitool adduser cara --project projects/desi --role inspector
+    vitool adduser cara --project projects/real --role inspector
     ```
 
     - [ ] Cara can sign in immediately, no restart.
-    - [ ] `vitool rebuild --project projects/desi --into /tmp/check.sqlite` still
+    - [ ] `vitool rebuild --project projects/real --into /tmp/check.sqlite` still
           matches the live database, accounts and password hashes included.
 
 21. **Batch view.** Press `b` or click *batch view*, part-way through a batch.

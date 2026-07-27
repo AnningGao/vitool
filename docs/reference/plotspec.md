@@ -84,6 +84,10 @@ Several lines locked to one redshift and dragged as a unit. This is the right
 instrument for identifying a system: drag any member onto a feature and every
 other line jumps to where that identification says it must be.
 
+The examples here use quasar emission lines, but the mechanism is general: any
+set of features at known rest wavelengths that should move together — galaxy
+emission, stellar absorption, an intervening system — is a group.
+
 | Field | Type | Default | Notes |
 |---|---|---|---|
 | `id` | str | required | Unique across groups **and** vlines. A form field binds as `"group:<id>"`. |

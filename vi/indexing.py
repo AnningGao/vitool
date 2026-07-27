@@ -1,7 +1,7 @@
 """Building and querying the object index, and the cache of open FITS handles.
 
 An *object* is one row of a table HDU.  This covers both shapes that matter in
-practice: the DESI-style monolith (a ``CATALOG`` binary table whose rows are
+practice: a monolithic survey file (a ``CATALOG`` binary table whose rows are
 row-aligned with 2-D ``FLUX``/``IVAR`` image HDUs and a shared ``WAVELENGTH``
 grid), and a per-tile coadd file with many spectra in one table.
 
@@ -71,7 +71,7 @@ class IndexRow:
 class FitsCache:
     """A small LRU of open ``fitsio.FITS`` handles, keyed by path.
 
-    Reopening a 40 GB file per object costs more than the read itself, so
+    Reopening a large survey file per object costs more than the read itself, so
     handles are kept.  The cache is *not* internally synchronised: every access
     happens on the single plugin worker thread (see :mod:`vi.plugin`), which is
     also what keeps cfitsio's non-thread-safe handles safe.

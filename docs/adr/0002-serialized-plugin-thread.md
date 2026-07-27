@@ -8,8 +8,9 @@ Status: Accepted
 The server is asynchronous (FastAPI on uvicorn), but everything a project's
 `loader.py` does is blocking: cfitsio reads, numpy arithmetic.
 
-Reading a single spectrum from the DESI monolith means seeking into a 40 GB
-file. Reopening it per object costs far more than the read itself, so the
+Reading a single spectrum out of a survey file means seeking into something
+tens of gigabytes large. Reopening it per object costs far more than the read
+itself, so the
 `fitsio.FITS` handles are pooled and kept open — and cfitsio handles are **not
 thread-safe**. Two threads reading rows through one handle can interleave the
 seek and the read and quietly return the wrong bytes.
@@ -44,7 +45,7 @@ The handle cache needs no internal synchronisation, and no plugin author has to
 think about thread safety. `loader.py` may use whatever non-reentrant library it
 likes.
 
-Throughput is one object at a time. At the measured 3–10 ms per object that is a
+Throughput is one object at a time. At the measured few milliseconds per object that is a
 ceiling of roughly 100–300 objects per second, against a demand of a handful of
 inspectors clicking "next" every few seconds. If that ever becomes the
 constraint, the fix is one worker thread *per open file*, not a shared pool.

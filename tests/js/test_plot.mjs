@@ -69,9 +69,9 @@ check('inside a gap is NaN', Number.isNaN(interpolateAt(wave, sigma, 4001.5)));
 check('adjacent to a gap is NaN', Number.isNaN(interpolateAt(wave, sigma, 4000.5)));
 check('clear of the gap interpolates', Math.abs(interpolateAt(wave, sigma, 4003.5) - 0.45) < 1e-6);
 
-// A 7781-pixel DESI spectrum is the real size; binary search must not degrade.
+// A few thousand pixels is a realistic size; binary search must not degrade.
 {
-  const n = 7781;
+  const n = 8000;
   const bigX = new Float32Array(n);
   const bigY = new Float32Array(n);
   for (let i = 0; i < n; i += 1) {

@@ -29,8 +29,9 @@ def test_minimal_config_is_enough(make_project: ProjectFactory, demo_fits: Path)
     assert config.data.table_hdu == 1
     assert config.data.meta_columns == ()
     assert config.index_path == config.root / "var" / "index.sqlite"
-    # Spike clipping defaults on: measured over 1500 random DESI spectra it
-    # never hid a resolved feature, and the naive range wasted the plot on most.
+    # Spike clipping defaults on: measured over a sample of some 1500 survey
+    # spectra it never hid a resolved feature, and the naive range wasted the
+    # plot on most.
     assert config.plot.clip_outliers is True
     assert config.plot.clip_window == 5
 

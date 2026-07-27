@@ -55,9 +55,10 @@ Therefore:
 ## Consequences
 
 The latency budget is met structurally rather than by optimisation: there is no
-request to be slow. Measured on real DESI spectra, an object costs 3–10 ms and
-91 KiB server-side, and every gesture after that is arithmetic on data already
-in memory.
+request to be slow. Measured on a survey's coadded spectra of a few thousand
+pixels, an object costs single-digit milliseconds and of order a hundred
+kilobytes server-side, and every gesture after that is arithmetic on data
+already in memory.
 
 The cost is a second implementation of the expression grammar, in JavaScript,
 which can drift from the Python one. `tests/expr_cases.json` is shared by both

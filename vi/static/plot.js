@@ -154,8 +154,8 @@ export function visibleIndexRange(xs, min, max) {
  * of the *median-filtered* data. That is the whole idea: a sky residual is
  * narrower than the filter and vanishes from it, while any feature resolved
  * across `window` pixels survives and therefore stays on screen. Measured over
- * 1500 random DESI spectra this shrank the worst y range by 10.5x and the
- * median one by 1.5x, while hiding a median-filtered feature in 0.0% of them.
+ * a sample of some 1500 survey spectra this shrank the worst y range by 10.5x
+ * and the median one by 1.5x, while hiding a median-filtered feature in none.
  *
  * @returns {{min: number, max: number, clipped: number, total: number}}
  */
@@ -780,8 +780,8 @@ export class SpectrumPlot {
   }
 
   // uPlot's own double-click resets x to the *data* range, which is not the
-  // initial view whenever a PlotSpec sets xlim — for the DESI project the grid
-  // runs 24 A past it. Taking the gesture ourselves makes double-click and `r`
+  // initial view whenever a PlotSpec sets xlim — a wavelength grid commonly
+  // runs past it. Taking the gesture ourselves makes double-click and `r`
   // do the same thing, so a zoom and its undo agree.
   _onDoubleClick(event) {
     if (!this.uplot) return;

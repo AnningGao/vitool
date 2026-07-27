@@ -1,8 +1,8 @@
 """Synthetic spectra, so the example project and the test suite need no real data.
 
-The file written here has the same shape as the DESI monolith the tool was built
-against: a ``CATALOG`` binary table whose rows are row-aligned with 2-D ``FLUX``
-and ``IVAR`` images, over one shared ``WAVELENGTH`` grid.
+The file written here has the shape of a typical survey coadd: a ``CATALOG``
+binary table whose rows are row-aligned with 2-D ``FLUX`` and ``IVAR`` images,
+over one shared ``WAVELENGTH`` grid.
 
 Some pixels are given zero inverse variance on purpose.  A plotter that draws
 ``ivar ** -0.5`` then produces infinities, which is the ordinary case in real

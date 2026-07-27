@@ -107,7 +107,7 @@ worker thread, one object at a time. Not for simplicity: the FITS library's file
 handles are not safe to use from several threads at once, and a pooled handle
 being read concurrently produces corrupt arrays rather than an error. Serializing
 is what makes handle pooling safe, and pooling is what makes opening one spectrum
-out of a 136 GB file fast. See
+out of a very large file fast. See
 [ADR 0002](../adr/0002-serialized-plugin-thread.md).
 
 **Objects are rendered ahead of the cursor.** A small cache renders the next few
