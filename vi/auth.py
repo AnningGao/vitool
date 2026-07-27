@@ -245,8 +245,8 @@ def idle_since(minutes: int) -> str:
 def effective_scheme(scheme: str, forwarded_proto: str | None) -> str:
     """The scheme the *browser* used, which behind a proxy is not the one we saw.
 
-    Phase 4 puts Caddy in front and terminates TLS there, so the application
-    sees plain HTTP while the browser is on HTTPS. ``X-Forwarded-Proto`` is how
+    A deployed server puts Caddy in front and terminates TLS there, so the
+    application sees plain HTTP while the browser is on HTTPS. ``X-Forwarded-Proto`` is how
     the proxy says so.
     """
     if forwarded_proto:

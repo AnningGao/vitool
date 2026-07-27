@@ -696,7 +696,7 @@ export class SpectrumPlot {
     }
   }
 
-  /** Live state of every marker, keyed by id. Phase 2 form binding reads this. */
+  /** Live state of every marker, keyed by id. Form binding reads this. */
   markerState() {
     const state = {};
     for (const v of this.vlines) state[v.spec.id] = { x: v.x };

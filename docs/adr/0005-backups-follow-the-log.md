@@ -9,7 +9,7 @@
 the log alone, so losing the database costs a minute and losing the log costs the
 campaign.
 
-`demand.md` §3 names Litestream as the backup mechanism. Litestream replicates
+[The specification](../explanation/original-spec.md) §3 names Litestream as the backup mechanism. Litestream replicates
 **SQLite databases**. It cannot replicate a JSONL file, because there is nothing
 for it to hook into — no WAL, no page cache, no shadow.
 

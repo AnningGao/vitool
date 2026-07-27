@@ -4,7 +4,7 @@
 //
 // buildData and interpolateAt are what turn the float32 payload into the numbers
 // an inspector reads off a dragged line, so they are worth checking directly.
-// The DOM and uPlot parts of plot.js are covered by the manual pass in VERIFY.md.
+// The DOM and uPlot parts of plot.js are covered by the manual pass in docs/contributing/manual-checks.md.
 
 import { buildData, interpolateAt } from '../../vi/static/plot.js';
 

@@ -1,10 +1,11 @@
 // Page state machine: the cursor, one object at a time, and the form.
 //
-// Navigation is server-backed from Phase 2 onward: /api/resume, /api/next and
-// /api/prev move a cursor that is persisted in the event log, so closing the
-// browser (or losing the server) and coming back lands on the same object.
-// Everything inside the plot — zoom, dragging, readouts — remains pure view
-// state and still issues no requests at all.
+// Navigation is server-backed: /api/resume, /api/next and /api/prev move a
+// cursor stored alongside the batch, so reloading the page lands back on the
+// same object. That cursor is ephemeral — a restart releases the batch it points
+// into — which is why it is not in the event log.
+// Everything inside the plot — zoom, dragging, readouts — is pure view state and
+// issues no requests at all.
 
 import { SpectrumPlot, styleSwatch } from './plot.js';
 import { formatValue } from './expr.js';

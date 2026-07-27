@@ -2,7 +2,7 @@
 
 A *project* is a directory holding ``project.toml``, ``loader.py`` and
 ``plotter.py``.  ``project.toml`` says where the data is, how rows of it become
-objects, and (from Phase 2 onward) what the annotation form looks like.
+objects, and what the annotation form looks like.
 
 Validation is strict: an unknown key is an error rather than something silently
 ignored, because a typo in ``meta_colums`` should not cost an inspector a day's
@@ -182,8 +182,6 @@ class StoreConfig:
 @dataclass(frozen=True)
 class FormField:
     """One annotation form field.
-
-    Parsed and validated in Phase 1, rendered in Phase 2.
 
     Attributes:
         name: Key under which the value is recorded.

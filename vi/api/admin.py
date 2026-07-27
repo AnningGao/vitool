@@ -1,6 +1,6 @@
 """The manager's views: who recorded what, where they disagree, and export.
 
-The results table and revert are what ``demand.md`` §12 asks for. The
+The results table and revert are what the specification §12 asks for. The
 disagreement view is the reason for setting ``inspections`` above 1 at all: the
 counts tell you two people looked at a source, but only a comparison tells you
 whether they saw the same thing.

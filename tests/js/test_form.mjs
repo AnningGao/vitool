@@ -2,7 +2,7 @@
 //
 //     node tests/js/test_form.mjs
 //
-// The DOM-building half of form.js is covered by the manual pass in VERIFY.md;
+// The DOM-building half of form.js is covered by the manual pass in docs/contributing/manual-checks.md;
 // what is worth machine-checking is the part that decides what gets recorded.
 
 import { collectValues, boundFields, missingRequired, resolveShortcut } from '../../vi/static/form.js';

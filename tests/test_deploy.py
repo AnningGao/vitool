@@ -1,8 +1,9 @@
 """The deployment files, and the two code paths a deployment depends on.
 
 None of this can prove the tool deploys — that needs a real server, a real
-domain and a real bucket, and lives in ``VERIFY.md``. What it can prove is that
-the files are internally consistent and refer to things that exist, which is
+domain and a real bucket, and lives in the manual checks
+(``docs/contributing/manual-checks.md``). What it can prove is that the files are
+internally consistent and refer to things that exist, which is
 where the mistakes in config files actually are: a flag that was renamed, a port
 that only matches in one of two files, a dependency nobody declared.
 """

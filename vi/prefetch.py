@@ -3,7 +3,7 @@
 The prefetch buffer is a **pure cache**. It holds no state of record, it is
 never consulted to decide what to show, and dropping it changes nothing the
 system knows — the event log and the cursor are the only sources of truth
-(``demand.md`` §8). That is what makes a refill racing a backward navigation
+(specification §8). That is what makes a refill racing a backward navigation
 harmless: the worst outcome is wasted work.
 
 The jobs go onto the same single plugin worker thread as everything else, so

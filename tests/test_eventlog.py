@@ -1,7 +1,8 @@
 """The event log and the rebuild that justifies calling it the record.
 
-``demand.md`` §7.3 requires that if ``vi.sqlite`` is lost, the whole state can be
-reconstructed from ``events.jsonl`` alone. These tests are that requirement.
+The specification (``docs/explanation/original-spec.md`` §7.3) requires that if
+``vi.sqlite`` is lost, the whole state can be reconstructed from
+``events.jsonl`` alone. These tests are that requirement.
 """
 
 from __future__ import annotations

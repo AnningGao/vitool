@@ -131,8 +131,8 @@ class ProjectRuntime:
     """A loaded project: its index, its plugins, and the thread they run on.
 
     The payload cache is a pure cache.  It holds no state of record and may be
-    dropped at any moment without changing what the system knows; Phase 2's
-    prefetch will queue onto the same thread and inherit that property.
+    dropped at any moment without changing what the system knows; prefetch queues
+    onto the same thread and inherits that property.
     """
 
     def __init__(self, config: ProjectConfig, cache_size: int = 32) -> None:

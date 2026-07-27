@@ -1,4 +1,4 @@
-"""The Phase 3 acceptance criterion (``demand.md`` §12).
+"""The Phase 3 acceptance criterion (``docs/explanation/original-spec.md`` §12).
 
 *Two browsers, two users, simultaneous annotation, no interference; manager can
 see and revert either user's records.*

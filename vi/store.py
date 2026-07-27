@@ -6,9 +6,8 @@ append to the log, then apply to SQLite.  Nothing else writes to either.  That
 single funnel is what makes ``vi rebuild`` trustworthy — there is no path by
 which the database can come to hold something the log does not.
 
-Writes are serialized by one lock. Phase 2 has a single inspector, but the log's
-id sequence and the append order have to agree, and Phase 3 adds real
-concurrency; a lock now costs nothing and removes the question.
+Writes are serialized by one lock: the log's id sequence and the append order
+have to agree, and several inspectors really do submit at once.
 """
 
 from __future__ import annotations
@@ -37,10 +36,10 @@ __all__ = [
     "write_log_from_db",
 ]
 
-# Phase 2 has no login. One implicit account owns everything, and Phase 3's real
-# accounts arrive alongside it without a schema change. It is a manager because
-# in a single-user instance the inspector *is* the project manager, and the
-# admin views of Phase 3 must stay reachable by the account holding the data.
+# The implicit account behind `vi serve --no-auth`, which owns everything in a
+# single-user instance. It is a manager because there the inspector *is* the
+# project manager, and the admin views must stay reachable by whoever holds the
+# data.
 LOCAL_USER = "local"
 
 
@@ -261,8 +260,7 @@ class RuntimeStore:
     def record_cursor(self, user: User, order_index: int) -> int:
         """Move the cursor within the current batch.
 
-        Deliberately *not* logged. Phase 2 logged cursor moves so a restart
-        could resume exactly; a restart now releases the batch the position
+        Deliberately *not* logged. A restart releases the batch the position
         refers to, so logging it would preserve a pointer into something that no
         longer exists. The table alone is enough to survive a browser reload,
         which is the only interruption the position outlives.

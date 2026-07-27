@@ -2,9 +2,9 @@
 
 ``vi index | serve | rebuild | adduser | passwd | users | export | demo-data``.
 
-Accounts are created here rather than in the browser (``demand.md`` §2): there
-is no self-registration, and no way to become a manager except by an
-administrator saying so at a shell prompt.
+Accounts are created here rather than in the browser (see the specification,
+``docs/explanation/original-spec.md`` §2): there is no self-registration, and no
+way to become a manager except by an administrator saying so at a shell prompt.
 """
 
 from __future__ import annotations

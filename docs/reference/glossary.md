@@ -1,13 +1,21 @@
-# CONTEXT — ubiquitous language for vitool
+# Glossary
 
-Glossary of project terms. Definitions only — no implementation details. See
-[README.md](README.md) for how to run things and [docs/adr/](docs/adr/) for the
-decisions behind them.
+Two halves:
 
-These words are used in exactly this sense throughout the code, the tests and
-the interface. Where a term is easily confused with a near neighbour — a *skip*
-and a *judgement*, a *batch* and a *lease* — the definition says what the
-distinction is for.
+* **[The words this tool uses](#the-data-being-inspected)** — *pool*, *batch*,
+  *lease*, *judgement*, and the rest. These are used in exactly this sense
+  throughout the code, the tests and the interface. Where a term is easily
+  confused with a near neighbour — a *skip* and a *judgement*, a *batch* and a
+  *lease* — the definition says what the distinction is for.
+* **[Web and server words](#web-and-server-words)** — *VPS*, *DNS*, *TLS*,
+  *systemd*, and the rest of what the [deployment guide](../guides/deploying.md)
+  needs. Skip this half entirely if you are only running vitool on your own
+  machine.
+
+Definitions only, no instructions. See [the docs index](../README.md) for how to
+do things, and [the ADRs](../adr/) for why the surprising decisions were made.
+
+---
 
 ## The data being inspected
 
@@ -116,3 +124,110 @@ distinction is for.
 - **Prefetch** — objects rendered ahead of an inspector's cursor to hide
   latency. A pure cache: it holds no state of record, and dropping it changes
   nothing the system knows.
+
+---
+
+## Web and server words
+
+Everything the [deployment guide](../guides/deploying.md) assumes. If you have
+only ever written analysis scripts, this is the vocabulary you are missing —
+none of it is difficult, it is just unfamiliar.
+
+### Machines and addresses
+
+- **Server** — two meanings, unfortunately. A *program* that answers requests
+  (vitool is one), and a *computer* that runs such programs. Context tells you
+  which.
+- **VPS** — *virtual private server*. A small computer you rent by the month,
+  always on, with its own public address. Somebody else's hardware, sliced up;
+  you get what looks like a whole Linux machine for a few dollars.
+- **IP address** — a computer's numeric address on the internet, like
+  `203.0.113.10`.
+- **Localhost** / **127.0.0.1** / **loopback** — *this computer*. A request to
+  this address never leaves the machine, so nobody else can reach it. vitool
+  binds here on a deployed server, which is why the only route in is through the
+  web server in front of it.
+- **Port** — a numbered door on a computer, so several programs can each answer
+  requests without confusion. Like extension numbers behind one phone line.
+  Convention: 22 is SSH, 80 is HTTP, 443 is HTTPS. vitool uses 8000.
+- **SSH** — how you get a terminal on a remote machine. An **SSH key** is a pair
+  of files, a public half you hand out and a private half you never share, that
+  replaces a password with something nobody can guess.
+
+### Names and encryption
+
+- **Domain name** — `vi.example.org`. What people type instead of a number.
+- **DNS** — the phone book that turns a domain name into an IP address.
+- **A record** — one entry in that phone book: *this name* → *this address*.
+- **Registrar** — the company you buy a domain from, and where you edit its DNS
+  records.
+- **HTTP** / **HTTPS** — the language browsers speak, and the same thing
+  encrypted. Without HTTPS, anyone between your inspector and the server can read
+  the passwords going past.
+- **TLS certificate** — the file proving that `vi.example.org` really is you.
+  What makes the padlock appear. Issued to *names*, never to bare IP addresses,
+  which is why a domain is required.
+- **Let's Encrypt** — a nonprofit that issues certificates free and
+  automatically. Caddy asks it for one without being told to.
+- **Reverse proxy** — a program that takes requests from the internet and hands
+  them to another program behind it. **Caddy** is one: it holds the certificate
+  and talks to vitool, which never faces the internet directly.
+- **X-Forwarded-For** — a header the proxy adds saying who the *real* visitor is.
+  Without it every request would look like it came from the proxy itself, and
+  rate limiting one visitor would lock out everybody.
+
+### Running things
+
+- **systemd** — the program Linux uses to start services, restart them if they
+  crash, and bring them back after a reboot. A **unit** is one service's
+  configuration file.
+- **journald** / **`journalctl`** — where systemd puts a service's output, and
+  the command that reads it back.
+- **Firewall** / **ufw** — closes every network port except the ones you allow.
+  `ufw` is Ubuntu and Debian's friendly front end to it.
+- **Daemon** — a program that runs in the background rather than in your
+  terminal. vitool is one once systemd is looking after it.
+- **`sudo`** — run one command as the administrator.
+- **Virtualenv** — a private directory of Python packages, so one project's
+  dependencies cannot disturb another's.
+
+### Storage and backups
+
+- **SQLite** — a database that lives in a single file and needs no server of its
+  own. Both `index.sqlite` and `vi.sqlite` are SQLite.
+- **WAL** — *write-ahead log*, the mode SQLite is run in here. It lets one writer
+  and several readers work at once without blocking each other.
+- **Object storage** / **S3-compatible** — a service that stores files
+  ("objects") in a **bucket**, using the interface Amazon S3 defined and everyone
+  else copied. Backblaze B2, Cloudflare R2 and MinIO all speak it.
+- **Access key** / **secret key** — a username and password for a bucket.
+- **Litestream** — a program that watches a SQLite database and copies every
+  change to object storage within seconds.
+
+### Security
+
+- **argon2** — the algorithm passwords are stored with. Deliberately slow and
+  memory-hungry (about 70 ms and 64 MiB per check) so that guessing a stolen
+  password file is impractical.
+- **Hash** — a one-way transformation. The server stores the hash of a password,
+  checks a login by hashing what was typed, and so never holds the password
+  itself.
+- **Session cookie** — a small token your browser keeps after signing in, sent
+  with each request so you are not asked for the password again. vitool's is
+  `HttpOnly` (JavaScript cannot read it), `Secure` (never sent over plain HTTP)
+  and `SameSite=Lax` (other sites cannot use it).
+- **Rate limiting** — refusing repeated attempts from one source, so passwords
+  cannot be guessed indefinitely.
+
+### Status codes you may see
+
+| Code | Means |
+|---|---|
+| **200** | Fine. |
+| **401** | Not signed in, or wrong password. |
+| **403** | Signed in, but not allowed — an inspector asking for a manager view. |
+| **404** | No such thing. |
+| **409** | Conflict — usually recording an object you already answered, which needs confirmation. |
+| **422** | The request was understood but the values were invalid. |
+| **429** | Too many attempts; wait. |
+| **502** | The proxy is up but vitool is not answering. |

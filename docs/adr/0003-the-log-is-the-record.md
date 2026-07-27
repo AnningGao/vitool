@@ -10,7 +10,7 @@ labour. Everything else in the system is disposable: the object index rebuilds
 from the FITS files in seconds, the plots re-render on demand, the prefetch cache
 can be dropped mid-flight. The spec puts this first — *correctness of recorded
 results > interaction latency > breadth of features > code elegance* — and
-attaches its only hard requirements to it (`demand.md` §7.3).
+attaches its only hard requirements to it (`../explanation/original-spec.md` §7.3).
 
 The obvious design is a SQLite database with a `results` table. The problem is
 the failure mode: the most likely way to lose annotations is not disk failure,

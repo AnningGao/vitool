@@ -2,7 +2,7 @@
 //
 //     node tests/js/test_overview.mjs
 //
-// The table itself is DOM and is covered by the manual pass in VERIFY.md; what
+// The table itself is DOM and is covered by the manual pass in docs/contributing/manual-checks.md; what
 // is worth machine-checking is the counting, because a summary that disagrees
 // with the rows beneath it is worse than no summary.
 

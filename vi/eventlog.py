@@ -55,9 +55,9 @@ __all__ = [
 # `user_add` and `user_passwd` predate or change an account, so they carry it.
 # The other three are the record of what inspectors decided.
 #
-# There is deliberately no `cursor` kind. Phase 2 logged cursor moves so a
-# restart could resume exactly; under the batch-lease model a restart releases
-# leases, so a position inside a batch that no longer exists is meaningless.
+# There is deliberately no `cursor` kind. Logging cursor moves would let a
+# restart resume exactly, but a restart releases leases, so a position inside a
+# batch that no longer exists is meaningless.
 # The cursor survives a browser reload via the `cursor` table, which is
 # ephemeral state like the lease itself.
 EVENT_KINDS = ("user_add", "user_passwd", "submit", "skip", "revert")
