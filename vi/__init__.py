@@ -5,7 +5,7 @@ The public surface a project author touches is :mod:`vi.spec`::
     from vi.spec import PlotSpec, Trace, VLine, Readout
 """
 
-from vi.spec import PlotSpec, Readout, Trace, VLine
+from vi.spec import GroupLine, Panel, PlotSpec, Readout, Trace, VGroup, VLine
 
-__all__ = ["PlotSpec", "Readout", "Trace", "VLine"]
+__all__ = ["GroupLine", "Panel", "PlotSpec", "Readout", "Trace", "VGroup", "VLine"]
 __version__ = "0.1.0"

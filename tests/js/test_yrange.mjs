@@ -150,30 +150,30 @@ function gaussian(y, centre, width, amplitude) {
 {
   const xs = Float64Array.from({ length: 1000 }, (_, i) => 3600 + i * 6.2);
   const plot = Object.create(SpectrumPlot.prototype);
-  plot.data = { xs };
 
-  // u.scales.x is stale: it still holds the zoomed-in window.
-  const stale = { scales: { x: { min: 5000, max: 5100 } } };
+  // The panel's uplot.scales.x is stale: it still holds the zoomed-in window.
+  const panel = { xs, viewX: null, uplot: { scales: { x: { min: 5000, max: 5100 } } } };
 
-  plot.viewX = [xs[0], xs[xs.length - 1]];
-  const reset = plot._visibleIndices(stale);
+  panel.viewX = [xs[0], xs[xs.length - 1]];
+  const reset = plot._visibleIndices(panel);
   check('the pending full window wins over the stale zoomed one',
     reset[0] === 0 && reset[1] === xs.length - 1, `got [${reset}]`);
 
-  plot.viewX = [5000, 5100];
-  stale.scales.x = { min: xs[0], max: xs[xs.length - 1] };
-  const zoomed = plot._visibleIndices(stale);
+  panel.viewX = [5000, 5100];
+  panel.uplot.scales.x = { min: xs[0], max: xs[xs.length - 1] };
+  const zoomed = plot._visibleIndices(panel);
   check('and the pending zoomed window wins over the stale full one',
     zoomed[1] - zoomed[0] < 40, `got [${zoomed}] spanning ${zoomed[1] - zoomed[0]}`);
 
   // Round trip: zoom in, then back out, must land on the original window.
-  plot.viewX = [xs[0], xs[xs.length - 1]];
-  const back = plot._visibleIndices(stale);
+  panel.viewX = [xs[0], xs[xs.length - 1]];
+  const back = plot._visibleIndices(panel);
   check('zoom then reset returns the identical window',
     back[0] === reset[0] && back[1] === reset[1], `${back} vs ${reset}`);
 
-  plot.viewX = null;
-  const fallback = plot._visibleIndices({ scales: { x: { min: 5000, max: 5100 } } });
+  panel.viewX = null;
+  panel.uplot.scales.x = { min: 5000, max: 5100 };
+  const fallback = plot._visibleIndices(panel);
   check('with nothing pending it falls back to u.scales', fallback[1] - fallback[0] < 40);
 }
 

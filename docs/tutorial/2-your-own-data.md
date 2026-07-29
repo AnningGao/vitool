@@ -268,7 +268,95 @@ dashed, dotted, dash-dot) so they are told apart even when the colours are alike
 Inside a group, readout expressions can use `z` as well as `x` and `y`. Outside
 one there is no shared redshift, so `z` there is a startup error.
 
-## Step 6 — Ask your questions
+## Step 6 — More than one panel, if one axis is not enough
+
+Everything so far has drawn a single set of axes. Often that is the right
+answer. Sometimes it is not: a residual belongs *under* the flux it came from,
+not on top of it, and a faint line is easier to judge zoomed in than in a plot
+that also has to show the continuum.
+
+A `PlotSpec` can therefore hold a grid of **panels** — the same idea as several
+axes in one matplotlib figure. Each `Panel` has its own traces and its own y
+axis; `traces=` on the `PlotSpec` is just the shorthand for having one.
+
+### A stack: flux above, residual below
+
+```python
+from vi.spec import Panel, PlotSpec, Trace
+
+return PlotSpec(
+    panels=[
+        Panel(traces=[Trace(x=wave, y=flux, label="flux"),
+                      Trace(x=wave, y=model, label="model", color="#1f5fa9")],
+              ylabel="Flux"),
+        Panel(traces=[Trace(x=wave, y=flux - model, label="residual")],
+              ylabel="Residual", height=0.4, ylim=(-5, 5)),
+    ],
+    xlabel="Observed wavelength [Angstrom]",
+)
+```
+
+`height=0.4` makes the lower panel four tenths the height of the upper one — a
+relative weight, not pixels, so it means the same on any screen.
+
+The two panels **share their x axis by default**: zoom one and the other
+follows, exactly aligned, and only the bottom one draws the wavelength ticks.
+That default is `sharex="all"`; the alternatives are `"row"`, `"col"` and
+`"none"`.
+
+> This is the one place vitool deliberately differs from matplotlib, which
+> defaults to *not* sharing. The reasoning: a stack that quietly stopped sharing
+> x looks perfectly fine and is wrong — the residual no longer sits under its
+> own feature — whereas a grid that should not have shared is obvious the first
+> time you zoom.
+
+### A gallery: one transition per cell
+
+Set `ncols` for columns, and give each panel its own `xlim`:
+
+```python
+LINES = [("Ly-alpha", 1215.67), ("C IV", 1549.48), ("Mg II", 2798.75)]
+
+return PlotSpec(
+    panels=[
+        Panel(traces=[Trace(x=wave, y=flux, label=f"flux {name}")],
+              title=name,
+              xlim=(rest * (1 + z) - 150, rest * (1 + z) + 150))
+        for name, rest in LINES
+    ],
+    ncols=3,
+    sharex="none",              # each cell shows its own wavelength window
+    groups=[VGroup(id="qso", z=z, anchor="Ly-alpha",
+                   lines=[GroupLine(rest=rest, label=name, panels=[i])
+                          for i, (name, rest) in enumerate(LINES)],
+                   readout=[Readout(label="z", expr="z", fmt=".4f")])],
+)
+```
+
+Note the `panels=[i]` on each `GroupLine`: **one group, but each of its lines
+drawn in a different cell.** Drag Ly-α onto a feature in the first cell and C IV
+and Mg II jump to where that identification demands, in their own cells, at
+their own zoom levels. If all three land on features, the redshift is right.
+
+That is worth dwelling on, because it is the whole reason panels exist here.
+Judging a redshift means checking one identification against several
+transitions at once, and those transitions are thousands of Ångström apart — so
+on a single axis you are always either too zoomed out to see the line profile
+or too zoomed in to see the others.
+
+### What stays true however many panels there are
+
+A marker's position is **a number in your data's units**; a panel is only a
+window onto it. So:
+
+* a marker drawn in three panels is still one marker with one position — drag it
+  anywhere and it moves everywhere;
+* a `VLine` or `VGroup` that says nothing about panels is drawn in all of them;
+* a form field bound with `source = "group:qso"` records the same number
+  whichever cell you dragged in;
+* the recorded answer, the log and the export do not know panels exist.
+
+## Step 7 — Ask your questions
 
 The form is declared in `project.toml`. There is no per-project UI code.
 
@@ -301,7 +389,7 @@ shortcut that collides with a key the plot already owns
 (`r y c g u s b [ ] Enter ← →`) is a startup error rather than a key that quietly
 does two things.
 
-## Step 7 — Run it
+## Step 8 — Run it
 
 ```bash
 vitool index --project ~/campaigns/myproject
@@ -322,7 +410,7 @@ It will, and vitool is built for that:
 
 So the loop is: edit, `Ctrl-C`, `vitool serve` again, reload the browser.
 
-## Step 8 — Make the axis useful
+## Step 9 — Make the axis useful
 
 Badly subtracted sky lines leave spikes one or two pixels wide and tens to
 hundreds of times the continuum. Scaling the y axis to those spikes squashes the
@@ -357,6 +445,8 @@ clip_window     = 5      # a feature this wide is never clipped
 * Both run **once per object** — the browser owns everything after that.
 * Line groups turn "is this redshift right?" into a question you can answer by
   looking.
+* A figure can be a grid of panels, and a group's lines can live in different
+  cells while sharing one redshift.
 * `source` on a form field means nobody has to type a number they can point at.
 
 ## Next

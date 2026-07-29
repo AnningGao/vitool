@@ -65,7 +65,7 @@ Derived state — `vitool index` regenerates it at any time.
 
 ## `[plot]`
 
-Y-axis scaling. See [spike clipping](../tutorial/2-your-own-data.md#step-8--make-the-axis-useful)
+Y-axis scaling. See [spike clipping](../tutorial/2-your-own-data.md#step-9--make-the-axis-useful)
 for what these do and why.
 
 | Key | Type | Default | Notes |

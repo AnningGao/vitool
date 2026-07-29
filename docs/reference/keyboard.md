@@ -34,6 +34,12 @@ regions can be compared at the same scale.
 scaling the y axis. The header says how many samples are off-scale whenever it is
 doing something, so nothing is hidden silently.
 
+**With several panels**, `r`, `y` and `c` act on the whole figure rather than on
+whichever one you last touched, and the off-scale count is the total across it.
+Zooming and dragging, by contrast, are local: a drag zooms the panel it started
+in, and every panel sharing that panel's x axis follows exactly. The arrow keys
+nudge the selected marker wherever it happens to be drawn.
+
 ## Recording
 
 | Key | Action |

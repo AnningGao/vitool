@@ -67,10 +67,24 @@
   }
   #meta b { color: var(--fg); font-weight: 600; }
 
-  /* No fixed height: uPlot adds a title row and a legend row around the chart
-     area, so the container has to grow to fit them or they overflow onto the
-     readout boxes below. plot.js sizes the chart area itself. */
+  /* No fixed height: uPlot adds a caption row, an axis row and a legend row
+     around each chart area, so the container has to grow to fit them or they
+     overflow onto the readout boxes below. plot.js sizes the chart areas
+     itself, having first taken those rows off the height budget. */
   #plot { width: 100%; position: relative; }
+  /* One cell per panel. The column weights are written by plot.js from the
+     grid the PlotSpec asked for; the gap here must match its GAP_PX, or the
+     chart areas and the cells they sit in disagree about how wide they are. */
+  .vi-grid { display: grid; gap: 10px; align-items: start; }
+  .vi-panel { position: relative; min-width: 0; }
+  /* The figure title sits above the grid rather than inside one chart, so it
+     titles the figure and not the first panel of it. */
+  .vi-figure-title {
+    font-size: 16px;
+    font-weight: 600;
+    text-align: center;
+    margin-bottom: 4px;
+  }
   .u-legend { margin-top: 2px; }
   #readout { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 10px; }
   .vi-readout {

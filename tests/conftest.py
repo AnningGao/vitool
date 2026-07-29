@@ -87,6 +87,48 @@ def plot(data):
     )
 """
 
+# A grid: flux above, sigma below, one wavelength axis between them — and a
+# group whose two lines live in different panels, which is the arrangement that
+# has no single-axis equivalent.
+PANEL_PLOTTER = """
+import numpy as np
+from vi.spec import GroupLine, Panel, PlotSpec, Readout, Trace, VGroup, VLine
+
+def plot(data):
+    with np.errstate(divide="ignore"):
+        sigma = np.where(data["ivar"] > 0, data["ivar"] ** -0.5, np.inf)
+    return PlotSpec(
+        panels=[
+            Panel(traces=[Trace(x=data["wave"], y=data["flux"], label="flux")], ylabel="flux"),
+            Panel(
+                traces=[Trace(x=data["wave"], y=sigma, label="sigma", color="#cc0000")],
+                ylabel="sigma", height=0.4,
+            ),
+        ],
+        vlines=[
+            VLine(
+                id="lya", x=1215.67 * (1 + data["z"]), label="Ly-alpha", draggable=True,
+                readout=[
+                    Readout(label="lambda_obs", expr="x", fmt=".2f"),
+                    Readout(label="z", expr="x/1215.67 - 1", fmt=".4f"),
+                    Readout(label="sigma", trace="sigma", fmt=".3g"),
+                ],
+            ),
+        ],
+        groups=[
+            VGroup(
+                id="qso", z=data["z"], label="QSO", anchor="Ly-alpha",
+                lines=[
+                    GroupLine(rest=1215.67, label="Ly-alpha", panels=[0]),
+                    GroupLine(rest=1549.48, label="C IV", panels=[1]),
+                ],
+                readout=[Readout(label="z", expr="z", fmt=".4f")],
+            ),
+        ],
+        xlabel="wavelength",
+    )
+"""
+
 DEFAULT_TOML = """
 name = "{name}"
 
