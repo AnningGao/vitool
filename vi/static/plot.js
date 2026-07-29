@@ -4,6 +4,12 @@
 // PlotSpec and its float32 arrays arrive once per object and every subsequent
 // gesture is arithmetic on data already in memory.
 //
+// A figure is a grid of panels, each its own uPlot instance. One idea keeps
+// that from multiplying the complexity: a marker's position is a number in data
+// space and a panel is only a window onto it. A marker holds one position (or
+// one redshift) however many panels it is drawn in, so dragging it in any window
+// and reading it back anywhere else give the same number.
+//
 // Vertical lines are DOM elements rather than canvas drawings, so dragging one
 // moves a div and rewrites a few text nodes. No canvas redraw, no uPlot state
 // change, no layout thrash.
@@ -14,9 +20,35 @@ const GRAB_RADIUS_PX = 6;
 const TAG_ROWS = 4;
 const TAG_ROW_HEIGHT = 15;
 
+// What a panel costs beyond its plot area, split by who takes it out of what.
+//
+// uPlot's `height` is the *canvas*: the plot area plus whatever axes sit inside
+// it. The legend and the title are rendered outside that again. So a panel's
+// footprint is `height + LEGEND + CAPTION`, and its plot area is `height` less
+// the axes — two different subtractions that are easy to conflate, and
+// conflating them gives the bottom panel of a stack a two-pixel chart.
+//
+// The axis sizes are pinned rather than left to uPlot for the same reason the y
+// axis always was: panels whose insets differ do not line up, and a marker line
+// that is one line down a column has to be at the same pixel in every panel.
+const LEGEND_PX = 30;
+const CAPTION_PX = 22;
+const XAXIS_PX = 32;
+const XLABEL_PX = 30; // uPlot's own default labelSize, added when a label is set
+const YAXIS_PX = 70;
+// Explicit padding, because uPlot's automatic padding depends on which sides
+// carry an axis — so a panel with hidden x ticks would otherwise be inset
+// differently from the one below it, and their right edges would not agree.
+const PAD_TOP_PX = 10;
+const PAD_RIGHT_PX = 12;
+const MIN_CHART_PX = 80;
+const GAP_PX = 10;
+
 // Assigned in order to groups that did not ask for a style, so several groups
 // stay distinguishable even when their colours are alike.
 const AUTO_STYLES = ['solid', 'dashed', 'dotted', 'dashdot'];
+
+let figureSerial = 0;
 
 /**
  * Paint a marker line in one of the four styles.
@@ -223,59 +255,153 @@ export function robustYRange(seriesList, i0, i1, opts) {
 }
 
 /**
- * Build uPlot's data array from the serialized traces.
+ * Which panels draw their own x axis.
  *
- * uPlot has a single x axis shared by every series. When all traces were drawn
- * against the same array — the usual case, and the one the block deduplication
- * makes visible — that array is used directly and every sample is exact. When
- * they differ (say a best-fit model on a coarser grid) the traces are
- * interpolated onto the union of their x values, which is the only way to show
- * them on one chart.
+ * A panel whose x scale is shared with one *below it in the same column* hands
+ * the tick labels down to that one, exactly as matplotlib's `sharex` does. The
+ * saving is not cosmetic: an axis row is ~33 px that a three-panel stack would
+ * otherwise spend twice over on numbers that are already on screen.
+ */
+export function xAxisVisible(panels) {
+  return panels.map((panel, i) => {
+    if (panel.share_x == null) return true;
+    return !panels.some(
+      (other, j) => j !== i
+        && other.col === panel.col
+        && other.row > panel.row
+        && other.share_x === panel.share_x,
+    );
+  });
+}
+
+/**
+ * Pixel box of every panel, from the grid weights.
+ *
+ * `totalHeight` is the budget for the whole figure. Everything that is not plot
+ * area — legends, captions, axis rows, padding — comes off it first, and only
+ * the remainder is divided by the row weights. So `height=0.4` means the *plot
+ * area* is four tenths as tall, which is what a matplotlib `height_ratios` user
+ * expects and what somebody comparing two panels is actually reading.
+ *
+ * Returns, per panel: `width` and `height` to hand uPlot (a canvas, axes
+ * included), `plot` — the resulting plot area — and `chrome`, what the row adds
+ * around the canvas. `height + chrome` is the panel's footprint on the page.
+ */
+export function gridSizes(panels, ncols, totalWidth, totalHeight, showAxis) {
+  const axis = showAxis || xAxisVisible(panels);
+  const nrows = panels.reduce((n, p) => Math.max(n, p.row + 1), 0);
+
+  const colWeight = new Array(ncols).fill(1);
+  const rowWeight = new Array(nrows).fill(1);
+  const rowInside = new Array(nrows).fill(0);
+  const rowOutside = new Array(nrows).fill(0);
+  panels.forEach((panel, i) => {
+    colWeight[panel.col] = panel.width;
+    rowWeight[panel.row] = panel.height;
+    // A row is as tall as its most decorated panel, so this is a row property
+    // even though every part of it belongs to one panel.
+    const inside = PAD_TOP_PX + (axis[i] ? XAXIS_PX + (panel.xlabel ? XLABEL_PX : 0) : 0);
+    const outside = LEGEND_PX + (panel.title ? CAPTION_PX : 0);
+    rowInside[panel.row] = Math.max(rowInside[panel.row], inside);
+    rowOutside[panel.row] = Math.max(rowOutside[panel.row], outside);
+  });
+
+  const colTotal = colWeight.reduce((a, b) => a + b, 0);
+  const rowTotal = rowWeight.reduce((a, b) => a + b, 0);
+  const sum = (xs) => xs.reduce((a, b) => a + b, 0);
+  const widthBudget = totalWidth - GAP_PX * (ncols - 1);
+  const heightBudget = totalHeight
+    - GAP_PX * (nrows - 1)
+    - sum(rowInside)
+    - sum(rowOutside);
+
+  return panels.map((panel, i) => {
+    const plot = Math.max(
+      MIN_CHART_PX,
+      Math.floor((heightBudget * rowWeight[panel.row]) / rowTotal),
+    );
+    return {
+      width: Math.max(120, Math.floor((widthBudget * colWeight[panel.col]) / colTotal)),
+      height: plot + rowInside[panel.row],
+      plot,
+      chrome: rowOutside[panel.row],
+      axis: axis[i],
+    };
+  });
+}
+
+/**
+ * Build each panel's uPlot data array from the serialized traces.
+ *
+ * uPlot has a single x axis shared by every series *of one chart*. When all of a
+ * panel's traces were drawn against the same array — the usual case, and the one
+ * the block deduplication makes visible — that array is used directly and every
+ * sample is exact. When they differ (say a best-fit model on a coarser grid) the
+ * traces are interpolated onto the union of their x values, which is the only
+ * way to show them on one chart.
+ *
+ * `traces` is returned flat, in serialization order, because a Readout names a
+ * trace by label wherever in the figure that trace happens to be drawn.
  */
 export function buildData(meta, buffer) {
-  const traces = meta.traces.map((t) => ({
-    meta: t,
-    xs: blockView(buffer, meta.blocks[t.x_block]),
-    ys: blockView(buffer, meta.blocks[t.y_block]),
-  }));
+  const traces = [];
+  const panels = meta.panels.map((panelMeta, panelIndex) => {
+    const local = panelMeta.traces.map((t) => {
+      const entry = {
+        meta: t,
+        panel: panelIndex,
+        xs: blockView(buffer, meta.blocks[t.x_block]),
+        ys: blockView(buffer, meta.blocks[t.y_block]),
+      };
+      traces.push(entry);
+      return entry;
+    });
 
-  const shared = traces.every((t) => t.meta.x_block === traces[0].meta.x_block);
-  if (shared) {
-    const xs = traces[0].xs;
-    const series = traces.map((t) => (t.meta.has_gaps ? toNullable(t.ys) : t.ys));
-    return { xs, series, traces };
-  }
-
-  const merged = Array.from(new Set(traces.flatMap((t) => Array.from(t.xs)))).sort((a, b) => a - b);
-  const xs = Float64Array.from(merged);
-  const series = traces.map((t) => {
-    const out = new Array(xs.length);
-    for (let i = 0; i < xs.length; i += 1) {
-      const v = interpolateAt(t.xs, t.ys, xs[i]);
-      out[i] = Number.isNaN(v) ? null : v;
+    const shared = local.every((t) => t.meta.x_block === local[0].meta.x_block);
+    if (shared) {
+      return {
+        xs: local[0].xs,
+        series: local.map((t) => (t.meta.has_gaps ? toNullable(t.ys) : t.ys)),
+        traces: local,
+      };
     }
-    return out;
+
+    const merged = Array.from(new Set(local.flatMap((t) => Array.from(t.xs)))).sort((a, b) => a - b);
+    const xs = Float64Array.from(merged);
+    const series = local.map((t) => {
+      const out = new Array(xs.length);
+      for (let i = 0; i < xs.length; i += 1) {
+        const v = interpolateAt(t.xs, t.ys, xs[i]);
+        out[i] = Number.isNaN(v) ? null : v;
+      }
+      return out;
+    });
+    return { xs, series, traces: local };
   });
-  return { xs, series, traces };
+
+  return { panels, traces };
 }
 
 export class SpectrumPlot {
   /**
-   * @param {HTMLElement} plotEl      container the chart is drawn into
+   * @param {HTMLElement} plotEl      container the figure is drawn into
    * @param {HTMLElement} readoutEl   container the readout box is built in
    */
   constructor(plotEl, readoutEl, plotOptions) {
     this.plotEl = plotEl;
     this.readoutEl = readoutEl;
-    this.uplot = null;
+    this.panels = [];
+    this.gridEl = null;
+    this.titleEl = null;
     this.vlines = [];
     this.groups = [];
     this.selected = null;
     this.dragging = null;
-    this.yLock = null;
-    this.initialX = null;
-    this.viewX = null;
     this.data = null;
+    this.meta = null;
+    this.syncing = false;
+    figureSerial += 1;
+    this.syncKey = `vi-fig-${figureSerial}`;
 
     const options = plotOptions || {};
     this.clipOutliers = options.clip_outliers !== false;
@@ -299,26 +425,77 @@ export class SpectrumPlot {
     window.addEventListener('resize', this._onResize);
   }
 
-  /** Replace the chart with a new object's plot. */
+  /** Replace the figure with a new object's plot. */
   render(meta, buffer) {
     this.destroyChart();
     this.data = buildData(meta, buffer);
     this.meta = meta;
-    this.yLock = null;
-    this.viewX = null;
 
-    const { xs, series, traces } = this.data;
-    const xmin = meta.xlim ? meta.xlim[0] : xs[0];
-    const xmax = meta.xlim ? meta.xlim[1] : xs[xs.length - 1];
-    this.initialX = [xmin, xmax];
+    if (meta.title) {
+      this.titleEl = document.createElement('div');
+      this.titleEl.className = 'vi-figure-title';
+      this.titleEl.textContent = meta.title;
+      this.plotEl.appendChild(this.titleEl);
+    }
+
+    this.gridEl = document.createElement('div');
+    this.gridEl.className = 'vi-grid';
+    this.gridEl.style.gridTemplateColumns = this._columnTemplate(meta);
+    this.plotEl.appendChild(this.gridEl);
+
+    const sizes = gridSizes(meta.panels, meta.ncols, this._availableWidth(), this._availableHeight());
+    this.panels = meta.panels.map((panelMeta, i) => this._buildPanel(panelMeta, i, sizes[i]));
+
+    this.buildVLines(meta.vlines || []);
+    this.buildGroups(meta.groups || []);
+    this.buildReadoutBox();
+    this.positionAll();
+    this.updateReadouts();
+    this._recomputeClipInfo();
+  }
+
+  _columnTemplate(meta) {
+    const weights = new Array(meta.ncols).fill(1);
+    for (const panel of meta.panels) weights[panel.col] = panel.width;
+    return weights.map((w) => `${w}fr`).join(' ');
+  }
+
+  /** One panel: its wrapper cell, its uPlot instance and its view state. */
+  _buildPanel(panelMeta, index, size) {
+    const cell = document.createElement('div');
+    cell.className = 'vi-panel';
+    cell.style.gridRow = String(panelMeta.row + 1);
+    cell.style.gridColumn = String(panelMeta.col + 1);
+    this.gridEl.appendChild(cell);
+
+    const { xs, series, traces } = this.data.panels[index];
+    const xmin = panelMeta.xlim ? panelMeta.xlim[0] : xs[0];
+    const xmax = panelMeta.xlim ? panelMeta.xlim[1] : xs[xs.length - 1];
+
+    const panel = {
+      index,
+      meta: panelMeta,
+      cell,
+      uplot: null,
+      xs,
+      series,
+      initialX: [xmin, xmax],
+      viewX: null,
+      yLock: null,
+      clipInfo: { clipped: 0, total: 0 },
+    };
 
     const opts = {
-      title: meta.title || undefined,
-      ...this._size(),
+      title: panelMeta.title || undefined,
+      width: size.width,
+      height: size.height,
       legend: { live: false },
       cursor: {
         drag: { x: true, y: false, setScale: true },
         y: false,
+        // Only panels that move together should share a crosshair; in a gallery
+        // the same pixel is a different wavelength in every cell.
+        ...(panelMeta.share_x == null ? {} : { sync: { key: `${this.syncKey}-x${panelMeta.share_x}` } }),
       },
       scales: {
         x: {
@@ -331,38 +508,42 @@ export class SpectrumPlot {
           // u.scales.x in _yRange instead left the clip a zoom behind, and a
           // zoom followed by a reset did not return to where it started.
           range: (u, min, max) => {
-            this.viewX = [min, max];
+            panel.viewX = [min, max];
             return [min, max];
           },
         },
-        y: meta.ylim
-          ? { range: () => [meta.ylim[0], meta.ylim[1]] }
-          : { range: (u, dataMin, dataMax) => this._yRange(u, dataMin, dataMax) },
+        y: panelMeta.ylim
+          ? { range: () => [panelMeta.ylim[0], panelMeta.ylim[1]] }
+          : { range: (u, dataMin, dataMax) => this._yRange(panel, dataMin, dataMax) },
       },
+      // Sizes are pinned, not measured, so every panel is inset identically and
+      // the plot areas share their left and right edges exactly. These must
+      // stay in step with the constants gridSizes budgets with.
+      padding: [PAD_TOP_PX, PAD_RIGHT_PX, 0, 0],
       axes: [
-        { label: meta.xlabel || undefined },
-        { label: meta.ylabel || undefined, size: 70 },
+        {
+          label: size.axis ? panelMeta.xlabel || undefined : undefined,
+          labelSize: XLABEL_PX,
+          size: XAXIS_PX,
+          show: size.axis,
+        },
+        { label: panelMeta.ylabel || undefined, size: YAXIS_PX },
       ],
       series: [
         {},
         ...traces.map((t) => this._seriesOpts(t.meta)),
       ],
       hooks: {
-        setScale: [() => this._afterViewChange()],
+        setScale: [(u, key) => this._afterScale(panel, key)],
         setSize: [() => this._afterViewChange()],
       },
     };
 
-    this.uplot = new uPlot(opts, [xs, ...series], this.plotEl);
+    panel.uplot = new uPlot(opts, [xs, ...series], cell);
     // xlim is applied after construction rather than as a range callback, so
     // that drag-zoom is free to move the scale afterwards.
-    this.uplot.setScale('x', { min: xmin, max: xmax });
-
-    this.buildVLines(meta.vlines || []);
-    this.buildGroups(meta.groups || []);
-    this.buildReadoutBox();
-    this.positionAll();
-    this.updateReadouts();
+    panel.uplot.setScale('x', { min: xmin, max: xmax });
+    return panel;
   }
 
   _seriesOpts(traceMeta) {
@@ -383,94 +564,197 @@ export class SpectrumPlot {
     return opts;
   }
 
-  _yRange(u, dataMin, dataMax) {
-    if (this.yLock) return this.yLock;
-    if (dataMin == null || dataMax == null) return [0, 1];
-    if (!this.clipOutliers || !this.data) {
-      this.clipInfo = { clipped: 0, total: 0 };
-      return uPlot.rangeNum(dataMin, dataMax, 0.1, true);
-    }
-    const [i0, i1] = this._visibleIndices(u);
-    const range = robustYRange(this.data.series, i0, i1, this.clipOptions);
-    this.clipInfo = { clipped: range.clipped, total: range.total };
-    return uPlot.rangeNum(range.min, range.max, 0.1, true);
+  /** Panels that move together with this one, itself included. */
+  _shareGroup(panel, key) {
+    const id = panel.meta[key];
+    if (id == null) return [panel];
+    return this.panels.filter((p) => p.meta[key] === id);
   }
 
-  /** Index range of the samples inside the window uPlot is currently applying. */
-  _visibleIndices(u) {
-    const xs = this.data.xs;
+  /**
+   * Push a panel's new x window onto every panel sharing that scale.
+   *
+   * Guarded against re-entry rather than against equality alone: setScale on a
+   * peer fires this hook again, and without the flag two shared panels would
+   * bounce the same range between them.
+   */
+  _afterScale(panel, key) {
+    if (!this.syncing && key === 'x' && panel.meta.share_x != null) {
+      const { min, max } = panel.uplot.scales.x;
+      this.syncing = true;
+      try {
+        for (const peer of this._shareGroup(panel, 'share_x')) {
+          if (peer === panel) continue;
+          const scale = peer.uplot.scales.x;
+          if (scale.min === min && scale.max === max) continue;
+          peer.uplot.setScale('x', { min, max });
+        }
+      } finally {
+        this.syncing = false;
+      }
+    }
+    this._afterViewChange();
+  }
+
+  /**
+   * The y range for one panel.
+   *
+   * Panels that share y are ranged over the union of their samples, so they
+   * agree by construction rather than by one pushing its answer onto the other.
+   */
+  _yRange(panel, dataMin, dataMax) {
+    if (panel.yLock) return panel.yLock;
+    if (dataMin == null || dataMax == null) return [0, 1];
+    if (!this.clipOutliers || !this.data) {
+      panel.clipInfo = { clipped: 0, total: 0 };
+      return uPlot.rangeNum(dataMin, dataMax, 0.1, true);
+    }
+    const peers = this._shareGroup(panel, 'share_y');
+    let clipped = 0;
+    let total = 0;
+    let min = Infinity;
+    let max = -Infinity;
+    for (const peer of peers) {
+      const [i0, i1] = this._visibleIndices(peer);
+      const range = robustYRange(peer.series, i0, i1, this.clipOptions);
+      clipped += range.clipped;
+      total += range.total;
+      min = Math.min(min, range.min);
+      max = Math.max(max, range.max);
+    }
+    panel.clipInfo = { clipped, total };
+    return uPlot.rangeNum(min, max, 0.1, true);
+  }
+
+  /** Index range of the samples inside the window a panel is currently applying. */
+  _visibleIndices(panel) {
+    const xs = panel.xs;
     // viewX is the range uPlot is moving to; u.scales.x is where it still is.
-    const [min, max] = this.viewX ?? [u.scales.x?.min, u.scales.x?.max];
+    const [min, max] = panel.viewX ?? [panel.uplot?.scales.x?.min, panel.uplot?.scales.x?.max];
     if (min == null || max == null) return [0, xs.length - 1];
     return visibleIndexRange(xs, min, max);
   }
 
+  /** Off-scale samples across the whole figure, for the header count. */
+  _recomputeClipInfo() {
+    let clipped = 0;
+    let total = 0;
+    for (const panel of this.panels) {
+      clipped += panel.clipInfo.clipped;
+      total += panel.clipInfo.total;
+    }
+    this.clipInfo = { clipped, total };
+  }
+
   /**
-   * Turn outlier clipping on or off. Returns the new state.
+   * Turn outlier clipping on or off for the whole figure. Returns the new state.
    *
    * Pure view state: the clipped samples are still drawn and still under the
    * cursor, only the axis range ignores them.
    */
   toggleClip() {
     this.clipOutliers = !this.clipOutliers;
-    if (this.uplot) {
-      this.yLock = null;
-      this.uplot.redraw();
+    for (const panel of this.panels) {
+      panel.yLock = null;
+      panel.uplot.redraw();
     }
+    this._recomputeClipInfo();
     return this.clipOutliers;
   }
 
-  /** Freeze or release the y range. Returns the new lock state. */
+  /** Freeze or release every panel's y range. Returns the new lock state. */
   toggleYLock() {
-    // An explicit ylim in the PlotSpec already pins the axis; there is nothing
-    // for a lock to do, and reporting one would be a lie about the state.
-    if (this.meta && this.meta.ylim) return false;
-    if (this.yLock) {
-      this.yLock = null;
-    } else if (this.uplot) {
-      const scale = this.uplot.scales.y;
-      this.yLock = [scale.min, scale.max];
+    // A panel with an explicit ylim is already pinned; if every panel is, there
+    // is nothing for a lock to do and reporting one would be a lie.
+    const lockable = this.panels.filter((panel) => !panel.meta.ylim);
+    if (!lockable.length) return false;
+    const locking = !lockable.some((panel) => panel.yLock);
+    for (const panel of lockable) {
+      const scale = panel.uplot.scales.y;
+      panel.yLock = locking ? [scale.min, scale.max] : null;
     }
-    if (this.uplot) this.uplot.redraw();
-    return this.yLock !== null;
+    for (const panel of this.panels) panel.uplot.redraw();
+    return locking;
   }
 
-  /** Return to the initial wavelength range. */
+  /** Return every panel to its initial x range. */
   resetZoom() {
-    if (!this.uplot || !this.initialX) return;
-    this.uplot.setScale('x', { min: this.initialX[0], max: this.initialX[1] });
+    for (const panel of this.panels) {
+      panel.uplot.setScale('x', { min: panel.initialX[0], max: panel.initialX[1] });
+    }
   }
 
   // -- vertical lines ----------------------------------------------------
 
-  buildVLines(specs) {
-    const over = this.uplot.over;
-    // Stagger label rows by position along the axis, not by declaration order:
-    // neighbouring lines are the ones whose labels collide, and Ly-alpha and N V
-    // sit a few pixels apart however the plotter happens to list them.
-    const tagRow = new Map();
-    specs
-      .map((spec, i) => [spec.x, i])
-      .sort((a, b) => a[0] - b[0])
-      .forEach(([, i], rank) => tagRow.set(i, rank % TAG_ROWS));
+  /**
+   * Stagger label rows by position along the axis, not by declaration order:
+   * neighbouring lines are the ones whose labels collide, and Ly-alpha and N V
+   * sit a few pixels apart however the plotter happens to list them. Rows are
+   * counted per panel, since only labels in the same panel can overlap.
+   */
+  _tagRows(entries) {
+    const byPanel = new Map();
+    for (const entry of entries) {
+      if (!byPanel.has(entry.panel)) byPanel.set(entry.panel, []);
+      byPanel.get(entry.panel).push(entry);
+    }
+    const rows = new Map();
+    for (const group of byPanel.values()) {
+      group
+        .slice()
+        .sort((a, b) => a.x - b.x)
+        .forEach((entry, rank) => rows.set(entry.key, rank % TAG_ROWS));
+    }
+    return rows;
+  }
 
-    this.vlines = specs.map((spec, i) => {
+  /**
+   * One line element per panel the marker is drawn in.
+   *
+   * The label goes on the first of them only — the panels are in row-major
+   * order, so that is the topmost — because repeating it down a shared-x column
+   * labels the same wavelength three times.
+   */
+  _lineElements(panelIndices, { color, style, draggable, title, label, tagRow }) {
+    return panelIndices.map((panelIndex, position) => {
+      const panel = this.panels[panelIndex];
       const el = document.createElement('div');
-      el.className = 'vi-vline' + (spec.draggable ? ' vi-vline-draggable' : '');
-      el.style.background = spec.color;
-      el.title = spec.label || spec.id;
-      over.appendChild(el);
+      el.className = 'vi-vline' + (draggable ? ' vi-vline-draggable' : '');
+      el.title = title;
+      applyLineStyle(el, color, style);
+      panel.uplot.over.appendChild(el);
 
-      const tag = document.createElement('div');
-      tag.className = 'vi-vline-tag';
-      tag.style.color = spec.color;
-      tag.style.top = `${2 + tagRow.get(i) * TAG_ROW_HEIGHT}px`;
-      tag.textContent = spec.label || spec.id;
-      el.appendChild(tag);
-
-      applyLineStyle(el, spec.color, 'solid');
-      return { spec, el, tag, x: spec.x, readouts: this._compileReadouts(spec.readout) };
+      let tag = null;
+      if (position === 0 && label) {
+        tag = document.createElement('div');
+        tag.className = 'vi-vline-tag';
+        tag.style.color = color;
+        tag.style.top = `${2 + (tagRow || 0) * TAG_ROW_HEIGHT}px`;
+        tag.textContent = label;
+        el.appendChild(tag);
+      }
+      return { panel: panelIndex, el, tag };
     });
+  }
+
+  buildVLines(specs) {
+    const rows = this._tagRows(
+      specs.map((spec, i) => ({ key: i, panel: spec.panels[0], x: spec.x })),
+    );
+
+    this.vlines = specs.map((spec, i) => ({
+      spec,
+      x: spec.x,
+      readouts: this._compileReadouts(spec.readout),
+      els: this._lineElements(spec.panels, {
+        color: spec.color,
+        style: 'solid',
+        draggable: spec.draggable,
+        title: spec.label || spec.id,
+        label: spec.label || spec.id,
+        tagRow: rows.get(i),
+      }),
+    }));
     const firstDraggable = this.vlines.find((v) => v.spec.draggable);
     this.select(firstDraggable || null);
   }
@@ -488,36 +772,29 @@ export class SpectrumPlot {
    *
    * A group holds one redshift and a list of rest wavelengths. Its lines are
    * derived, never stored: every position is `rest * (1 + z)`, so the whole set
-   * moves the instant `z` changes and can never drift out of step.
+   * moves the instant `z` changes and can never drift out of step — including
+   * when its members are drawn in different panels, which is what makes a
+   * gallery of per-transition zooms answer one question at a time.
    */
   buildGroups(specs) {
-    const over = this.uplot.over;
-
     this.groups = specs.map((spec, gi) => {
       const style = groupStyle(spec, gi, specs.length);
-      // Label rows are staggered by rest wavelength, which is the on-screen
-      // order too, so adjacent labels within a group never share a row.
-      const rank = new Map();
-      spec.lines
-        .map((line, i) => [line.rest, i])
-        .sort((a, b) => a[0] - b[0])
-        .forEach(([, i], r) => rank.set(i, r % TAG_ROWS));
+      const rows = this._tagRows(
+        spec.lines.map((line, i) => ({ key: i, panel: line.panels[0], x: line.rest })),
+      );
 
-      const lines = spec.lines.map((line, li) => {
-        const el = document.createElement('div');
-        el.className = 'vi-vline' + (spec.draggable ? ' vi-vline-draggable' : '');
-        applyLineStyle(el, spec.color, style);
-        el.title = `${spec.label} — ${line.label}`;
-
-        const tag = document.createElement('div');
-        tag.className = 'vi-vline-tag';
-        tag.style.color = spec.color;
-        tag.style.top = `${2 + rank.get(li) * TAG_ROW_HEIGHT}px`;
-        tag.textContent = line.label;
-        el.appendChild(tag);
-        over.appendChild(el);
-        return { rest: line.rest, label: line.label, el, tag };
-      });
+      const lines = spec.lines.map((line, li) => ({
+        rest: line.rest,
+        label: line.label,
+        els: this._lineElements(line.panels, {
+          color: spec.color,
+          style,
+          draggable: spec.draggable,
+          title: `${spec.label} — ${line.label}`,
+          label: line.label,
+          tagRow: rows.get(li),
+        }),
+      }));
 
       const anchorIndex = spec.anchor
         ? Math.max(0, lines.findIndex((line) => line.label === spec.anchor))
@@ -547,22 +824,35 @@ export class SpectrumPlot {
     if (this.onLineMove) this.onLineMove(group);
   }
 
-  positionGroup(group) {
-    const u = this.uplot;
+  /** Place one line element, or hide it when its panel's window excludes it. */
+  _placeLine(instance, x) {
+    const panel = this.panels[instance.panel];
+    const u = panel.uplot;
     const { min, max } = u.scales.x;
-    const width = u.over.clientWidth;
+    if (x < min || x > max) {
+      instance.el.style.display = 'none';
+      return false;
+    }
+    const pos = u.valToPos(x, 'x');
+    instance.el.style.display = '';
+    instance.el.style.transform = `translateX(${Math.round(pos)}px)`;
+    if (instance.tag) {
+      instance.tag.classList.toggle('vi-vline-tag-left', pos > u.over.clientWidth - 70);
+    }
+    return true;
+  }
+
+  positionGroup(group) {
     let anyVisible = false;
     for (const line of group.lines) {
       const x = observedAt(line.rest, group.z);
-      if (!group.visible || x < min || x > max) {
-        line.el.style.display = 'none';
-        continue;
+      for (const instance of line.els) {
+        if (!group.visible) {
+          instance.el.style.display = 'none';
+          continue;
+        }
+        if (this._placeLine(instance, x)) anyVisible = true;
       }
-      anyVisible = true;
-      const pos = u.valToPos(x, 'x');
-      line.el.style.display = '';
-      line.el.style.transform = `translateX(${Math.round(pos)}px)`;
-      line.tag.classList.toggle('vi-vline-tag-left', pos > width - 70);
     }
     if (group.box) group.box.style.display = anyVisible ? '' : 'none';
   }
@@ -574,14 +864,18 @@ export class SpectrumPlot {
     this.positionGroup(group);
   }
 
+  /** Every line element of a marker, across every panel it is drawn in. */
+  _elementsOf(marker) {
+    if (marker.lines) return marker.lines.flatMap((line) => line.els);
+    return marker.els;
+  }
+
   select(marker) {
     this.selected = marker || null;
-    for (const v of this.vlines) {
-      v.el.classList.toggle('vi-vline-selected', v === this.selected);
-    }
-    for (const g of this.groups) {
-      for (const line of g.lines) {
-        line.el.classList.toggle('vi-vline-selected', g === this.selected);
+    for (const m of this.markers()) {
+      const on = m === this.selected;
+      for (const instance of this._elementsOf(m)) {
+        instance.el.classList.toggle('vi-vline-selected', on);
       }
     }
     if (this.onSelectionChange) this.onSelectionChange(this.selected);
@@ -596,38 +890,33 @@ export class SpectrumPlot {
     this.positionAll();
     // Zooming changes which samples are visible, so the clipped count changes
     // with it and the status line has to follow.
+    this._recomputeClipInfo();
     if (this.onViewChange) this.onViewChange();
   }
 
   positionAll() {
-    if (!this.uplot) return;
-    const u = this.uplot;
-    const { min, max } = u.scales.x;
-    const width = u.over.clientWidth;
+    if (!this.panels.length) return;
     for (const v of this.vlines) {
-      if (v.x < min || v.x > max) {
-        // A line outside the visible range cannot be seen or dragged, so its
-        // readouts would be numbers about a position nobody can point at.
-        v.el.style.display = 'none';
-        if (v.box) v.box.style.display = 'none';
-        continue;
+      let anyVisible = false;
+      for (const instance of v.els) {
+        // A line outside a panel's visible range cannot be seen or dragged
+        // there, so its readouts would be numbers about a position nobody can
+        // point at — but only if no panel shows it at all.
+        if (this._placeLine(instance, v.x)) anyVisible = true;
       }
-      if (v.box) v.box.style.display = '';
-      const pos = u.valToPos(v.x, 'x');
-      v.el.style.display = '';
-      v.el.style.transform = `translateX(${Math.round(pos)}px)`;
-      v.tag.classList.toggle('vi-vline-tag-left', pos > width - 70);
+      if (v.box) v.box.style.display = anyVisible ? '' : 'none';
     }
     for (const g of this.groups) this.positionGroup(g);
   }
 
-  /** Move one line to a data-space position, clamped to the visible range. */
-  moveTo(vline, x) {
-    const { min, max } = this.uplot.scales.x;
+  /**
+   * Move one line to a data-space position, clamped to the window it was
+   * dragged in. The other panels showing it follow, each on its own scale.
+   */
+  moveTo(vline, x, panel) {
+    const { min, max } = (panel || this.panels[vline.els[0].panel]).uplot.scales.x;
     vline.x = Math.min(max, Math.max(min, x));
-    const pos = this.uplot.valToPos(vline.x, 'x');
-    vline.el.style.transform = `translateX(${Math.round(pos)}px)`;
-    vline.tag.classList.toggle('vi-vline-tag-left', pos > this.uplot.over.clientWidth - 70);
+    for (const instance of vline.els) this._placeLine(instance, vline.x);
     this.updateReadouts(vline);
     if (this.onLineMove) this.onLineMove(vline);
   }
@@ -668,7 +957,8 @@ export class SpectrumPlot {
   /**
    * Bindings a readout sees: the marker position as `x`, the named trace there
    * as `y`, and for a group its shared redshift as `z`. A group's `x` is its
-   * anchor line, so the value does not depend on which line was grabbed.
+   * anchor line, so the value does not depend on which line was grabbed — or on
+   * which panel that line happens to be drawn in.
    */
   _bindings(marker) {
     if (marker.lines) {
@@ -723,32 +1013,54 @@ export class SpectrumPlot {
 
   // -- pointer handling --------------------------------------------------
 
-  /** Nearest grabbable marker within the grab radius: a vline, or one line of a group. */
-  _hitTest(clientX) {
-    if (!this.uplot) return null;
-    const rect = this.uplot.over.getBoundingClientRect();
+  /** The panel whose plot area contains a point, or null between them. */
+  _panelAt(clientX, clientY) {
+    for (const panel of this.panels) {
+      const rect = panel.uplot.over.getBoundingClientRect();
+      if (clientX >= rect.left && clientX <= rect.right
+        && clientY >= rect.top && clientY <= rect.bottom) return panel;
+    }
+    return null;
+  }
+
+  /**
+   * Nearest grabbable marker within the grab radius of a point, considering only
+   * lines drawn in the panel under the pointer.
+   *
+   * The panel's own scale does the pixel conversion. With a shared x that is the
+   * same answer everywhere; without one it is the only correct answer, since the
+   * same pixel is a different wavelength in each cell.
+   */
+  _hitTest(clientX, clientY) {
+    const panel = this._panelAt(clientX, clientY);
+    if (!panel) return null;
+    const rect = panel.uplot.over.getBoundingClientRect();
     const px = clientX - rect.left;
+    const at = (x) => Math.abs(panel.uplot.valToPos(x, 'x') - px);
     let best = null;
     let bestDist = GRAB_RADIUS_PX;
 
     for (const v of this.vlines) {
-      if (!v.spec.draggable || v.el.style.display === 'none') continue;
-      const dist = Math.abs(this.uplot.valToPos(v.x, 'x') - px);
+      if (!v.spec.draggable) continue;
+      const instance = v.els.find((e) => e.panel === panel.index);
+      if (!instance || instance.el.style.display === 'none') continue;
+      const dist = at(v.x);
       if (dist <= bestDist) {
-        best = { marker: v, rest: null };
+        best = { marker: v, rest: null, panel };
         bestDist = dist;
       }
     }
     for (const g of this.groups) {
       if (!g.spec.draggable || !g.visible) continue;
       for (const line of g.lines) {
-        if (line.el.style.display === 'none') continue;
-        const dist = Math.abs(this.uplot.valToPos(observedAt(line.rest, g.z), 'x') - px);
+        const instance = line.els.find((e) => e.panel === panel.index);
+        if (!instance || instance.el.style.display === 'none') continue;
+        const dist = at(observedAt(line.rest, g.z));
         if (dist <= bestDist) {
           // Remember which line was grabbed: the redshift is solved from that
           // line's rest wavelength, so grabbing C IV and grabbing Ly-alpha put
           // the group in different places for the same pointer position.
-          best = { marker: g, rest: line.rest };
+          best = { marker: g, rest: line.rest, panel };
           bestDist = dist;
         }
       }
@@ -758,7 +1070,7 @@ export class SpectrumPlot {
 
   _onPointerDown(event) {
     if (event.button !== 0) return;
-    const hit = this._hitTest(event.clientX);
+    const hit = this._hitTest(event.clientX, event.clientY);
     if (!hit) return;
     // Claim the gesture before uPlot can read it as the start of a zoom drag.
     event.stopPropagation();
@@ -784,7 +1096,7 @@ export class SpectrumPlot {
   // runs past it. Taking the gesture ourselves makes double-click and `r`
   // do the same thing, so a zoom and its undo agree.
   _onDoubleClick(event) {
-    if (!this.uplot) return;
+    if (!this.panels.length) return;
     event.stopPropagation();
     event.preventDefault();
     this.resetZoom();
@@ -792,13 +1104,15 @@ export class SpectrumPlot {
 
   _onPointerMove(event) {
     if (!this.dragging) return;
-    const rect = this.uplot.over.getBoundingClientRect();
-    const x = this.uplot.posToVal(event.clientX - rect.left, 'x');
-    const { marker, rest } = this.dragging;
+    // The panel the drag started in keeps the gesture even once the pointer
+    // leaves it, so a line does not jump scales mid-drag.
+    const { marker, rest, panel } = this.dragging;
+    const rect = panel.uplot.over.getBoundingClientRect();
+    const x = panel.uplot.posToVal(event.clientX - rect.left, 'x');
     if (rest === null) {
-      this.moveTo(marker, x);
+      this.moveTo(marker, x, panel);
     } else {
-      const { min, max } = this.uplot.scales.x;
+      const { min, max } = panel.uplot.scales.x;
       this.setGroupZ(marker, redshiftFor(Math.min(max, Math.max(min, x)), rest));
     }
   }
@@ -812,44 +1126,57 @@ export class SpectrumPlot {
 
   /** Nudge the selected marker by whole pixels; the keyboard path to a precise position. */
   nudgeSelected(pixels) {
-    if (!this.selected || !this.uplot) return;
+    if (!this.selected || !this.panels.length) return;
     const marker = this.selected;
     if (marker.lines) {
       const anchor = marker.lines[marker.anchorIndex];
-      const px = this.uplot.valToPos(observedAt(anchor.rest, marker.z), 'x') + pixels;
-      this.setGroupZ(marker, redshiftFor(this.uplot.posToVal(px, 'x'), anchor.rest));
+      const panel = this.panels[anchor.els[0].panel];
+      const px = panel.uplot.valToPos(observedAt(anchor.rest, marker.z), 'x') + pixels;
+      this.setGroupZ(marker, redshiftFor(panel.uplot.posToVal(px, 'x'), anchor.rest));
       return;
     }
-    const px = this.uplot.valToPos(marker.x, 'x') + pixels;
-    this.moveTo(marker, this.uplot.posToVal(px, 'x'));
+    const panel = this.panels[marker.els[0].panel];
+    const px = panel.uplot.valToPos(marker.x, 'x') + pixels;
+    this.moveTo(marker, panel.uplot.posToVal(px, 'x'), panel);
+  }
+
+  _availableWidth() {
+    return this.plotEl.clientWidth || 900;
   }
 
   /**
-   * uPlot's `height` is the chart area alone; it renders its title and legend
-   * outside that. Deriving the height from the viewport rather than from the
-   * container lets the container grow to hold all three, instead of the extra
-   * rows overflowing onto whatever follows.
+   * The figure's height budget, shared by every panel.
+   *
+   * Deriving it from the viewport rather than from the container lets the
+   * container grow to hold the titles, axes and legends uPlot renders outside
+   * its chart areas, instead of those rows overflowing onto whatever follows.
    */
-  _size() {
-    return {
-      width: this.plotEl.clientWidth || 900,
-      height: Math.max(300, Math.round(window.innerHeight * 0.55)),
-    };
+  _availableHeight() {
+    return Math.max(300, Math.round(window.innerHeight * 0.55));
   }
 
   _onResize() {
-    if (!this.uplot) return;
-    this.uplot.setSize(this._size());
+    if (!this.panels.length) return;
+    const sizes = gridSizes(
+      this.meta.panels, this.meta.ncols, this._availableWidth(), this._availableHeight(),
+    );
+    this.panels.forEach((panel, i) => {
+      panel.uplot.setSize({ width: sizes[i].width, height: sizes[i].height });
+    });
   }
 
   destroyChart() {
-    if (this.uplot) {
-      this.uplot.destroy();
-      this.uplot = null;
-    }
+    for (const panel of this.panels) panel.uplot.destroy();
+    this.panels = [];
+    this.plotEl.textContent = '';
+    this.gridEl = null;
+    this.titleEl = null;
     this.vlines = [];
     this.groups = [];
     this.selected = null;
+    this.data = null;
+    this.meta = null;
+    this.clipInfo = { clipped: 0, total: 0 };
     this.readoutEl.textContent = '';
   }
 

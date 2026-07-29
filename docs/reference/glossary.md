@@ -56,10 +56,19 @@ do things, and [the ADRs](../adr/) for why the surprising decisions were made.
 - **Plotter** — the project's Python function turning a loader's output into a
   **PlotSpec**. Runs exactly once per object.
 - **PlotSpec** — the declarative description of what to draw and what may be
-  interacted with: **traces**, **vertical lines**, axis labels, and initial
-  limits. It is the entire contract between Python and the browser.
+  interacted with: **panels**, **traces**, **vertical lines**, axis labels, and
+  initial limits. It is the entire contract between Python and the browser.
+- **Panel** — one cell of the figure, with its own traces and its own y axis;
+  the analogue of one matplotlib axes. A spec with several is laid out
+  row-major into a grid. Panels are only *windows*: a marker drawn in three of
+  them is still one marker at one position.
+- **Share group** — the set of panels whose x (or y) axis moves as one, so
+  zooming any of them zooms all. Chosen with `sharex`/`sharey`; `sharex`
+  defaults to sharing everything, because in a spectrum tool x is the same
+  quantity in every panel.
 - **Trace** — one curve of the plot, identified by its label, which is also how
-  a readout refers to it.
+  a readout refers to it. Labels are unique across the whole figure, not just
+  within a panel.
 - **Vertical line** — a marker at a wavelength, optionally draggable. The
   analogue of matplotlib's `axvline`, positioned and moved on its own.
 - **Line group** — a set of features given at *rest* wavelength that share one

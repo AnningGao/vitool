@@ -5,7 +5,7 @@ parsers, and the readout interpolation:
 
 ```bash
 conda activate vitool
-pytest -q          # 357 tests, JavaScript suites included via node
+pytest -q          # 440 tests, JavaScript suites included via node
 ruff check . && mypy
 ```
 
@@ -326,3 +326,56 @@ Run `sudo ./deploy/install.sh --domain <yours> --project <yours>` first.
     - [ ] `vitool adduser cara ...` succeeds without a restart.
     - [ ] Cara signs in and is given a batch disjoint from everyone else's.
     - [ ] Nobody working at the time noticed anything.
+
+## Multipanel figures
+
+A grid is drawn as several uPlot instances, so the parts worth checking by hand
+are the ones no unit test can see: that the cells line up, that a shared zoom
+really is shared, and that a marker spread across cells still behaves as one
+marker. Point a scratch project at the demo data with the two plotters from
+[the tutorial](../tutorial/2-your-own-data.md#step-6--more-than-one-panel-if-one-axis-is-not-enough).
+
+32. **A stack, sharing x.** Flux above, residual below, `height=0.4`.
+    - [ ] The lower panel is visibly shorter, in about that ratio.
+    - [ ] The two plot areas share a **left edge** and a **right edge**, so a
+          feature and its residual are on the same vertical line. Check with a
+          straight edge on the screen if it looks close.
+    - [ ] Only the bottom panel draws wavelength ticks and the x label.
+    - [ ] Drag-zoom in the **upper** panel: both zoom together, still aligned.
+          Then drag-zoom in the lower one: same.
+    - [ ] The alignment survives a y range whose tick labels change width
+          (zoom until the numbers go from `1` to `0.0001`).
+    - [ ] Still **zero** requests throughout.
+    - [ ] `r` resets both. `y` locks both. `c` toggles clipping on both, and the
+          off-scale count in the header is the total over the figure.
+    - [ ] A `VLine` that named no panels is drawn in both, with the label on the
+          upper one only. Dragging it in either panel moves both copies, and the
+          readouts update once, not twice.
+    - [ ] Resize the browser window: the panels keep their ratio and stay aligned.
+
+33. **A gallery, not sharing x.** Three cells, `ncols=3`, `sharex="none"`, one
+    transition each.
+    - [ ] Each cell shows its own wavelength window and its own caption.
+    - [ ] Drag-zoom one cell: **the others do not move.** This is the check that
+          `sharex="none"` is real rather than merely accepted.
+    - [ ] **The cross-cell group.** Drag Ly-α onto a feature in the first cell:
+          C IV and Mg II move in *their* cells, to `rest * (1 + z)`, and the
+          group's `z` readout updates continuously.
+    - [ ] Grab C IV instead and drag it to the same screen position: the group
+          lands somewhere different, because the redshift is solved from the
+          rest wavelength of the line you grabbed.
+    - [ ] A form field bound to `group:qso` fills with the same `z` the readout
+          shows — whichever cell you dragged in.
+    - [ ] `g` cycles selection; `←`/`→` nudge the group by pixels of the cell
+          its anchor line is drawn in.
+    - [ ] A line dragged outside its own cell's window disappears from that cell
+          without affecting the others.
+
+34. **A grid degrades sensibly.**
+    - [ ] Make the browser window short: panels shrink to a floor rather than to
+          nothing, and the form is still reachable by scrolling.
+    - [ ] Break `plot()` for one object as in check 8: the traceback replaces the
+          whole figure, not just one cell, and the next object renders normally.
+    - [ ] Step between a multipanel object and a single-panel one (raise the
+          panel count only for some ids): each renders correctly, with no
+          leftover cells from the object before.

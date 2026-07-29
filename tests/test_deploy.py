@@ -207,8 +207,14 @@ def test_the_backup_snapshots_under_the_same_lock_the_writer_takes() -> None:
 
 @pytest.mark.parametrize(
     "name",
-    ["Caddyfile", "vitool.service", "litestream.yml", "vitool-backup.service", "vitool-backup.timer",
-     "install.sh"],
+    [
+        "Caddyfile",
+        "vitool.service",
+        "litestream.yml",
+        "vitool-backup.service",
+        "vitool-backup.timer",
+        "install.sh",
+    ],
 )
 def test_the_deploy_files_exist_and_say_something(name: str) -> None:
     path = DEPLOY / name

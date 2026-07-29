@@ -13,7 +13,7 @@ import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 
-from .conftest import ProjectFactory, open_client
+from .conftest import PANEL_PLOTTER, ProjectFactory, open_client
 
 
 @pytest.fixture
@@ -71,7 +71,7 @@ def test_object_metadata_and_payload_agree(client: TestClient) -> None:
     for block in plot["blocks"]:
         assert block["offset"] + block["length"] * 4 <= len(payload)
 
-    flux = plot["traces"][0]
+    flux = plot["panels"][0]["traces"][0]
     x_block = plot["blocks"][flux["x_block"]]
     wave = np.frombuffer(payload, "<f4", count=x_block["length"], offset=x_block["offset"])
     assert np.all(np.diff(wave) > 0)
@@ -116,3 +116,71 @@ def test_no_endpoint_accepts_a_view_state_parameter(client: TestClient) -> None:
         for method, operation in operations.items():
             names = {p["name"] for p in operation.get("parameters", [])}
             assert not (names & forbidden), f"{method.upper()} {path} takes view state: {names}"
+
+
+# --------------------------------------------------------------------------
+# a multipanel project, end to end
+# --------------------------------------------------------------------------
+
+
+@pytest.fixture
+def panel_client(make_project: ProjectFactory) -> TestClient:
+    config = make_project(name="grid", plotter=PANEL_PLOTTER)
+    with open_client(config) as test_client:
+        yield test_client
+
+
+def test_a_multipanel_object_serves_a_grid_and_one_payload(panel_client: TestClient) -> None:
+    """The whole chain: loader, plotter, serialization, startup check, HTTP."""
+    first = panel_client.get("/api/objects?offset=0&limit=1").json()["objects"][0]["id"]
+    body = panel_client.get(f"/api/object/{first}").json()
+    assert body.get("error") is None
+    plot = body["plot"]
+
+    assert [(p["row"], p["col"]) for p in plot["panels"]] == [(0, 0), (1, 0)]
+    assert [p["ylabel"] for p in plot["panels"]] == ["flux", "sigma"]
+    assert [p["height"] for p in plot["panels"]] == [1.0, 0.4]
+    # Stacked panels move together in x by default, which is what makes a
+    # feature and its uncertainty line up pixel for pixel.
+    assert [p["share_x"] for p in plot["panels"]] == [0, 0]
+
+    # The wavelength grid is one block, not one per panel.
+    x_blocks = {t["x_block"] for p in plot["panels"] for t in p["traces"]}
+    assert len(x_blocks) == 1
+
+    payload = panel_client.get(
+        f"/api/object/{first}/data?v={plot['payload_sha256']}"
+    ).content
+    assert len(payload) == plot["payload_bytes"]
+    assert hashlib.sha256(payload).hexdigest() == plot["payload_sha256"]
+    for block in plot["blocks"]:
+        assert block["offset"] + block["length"] * 4 <= len(payload)
+
+
+def test_a_group_can_span_panels_without_changing_what_is_recorded(
+    panel_client: TestClient,
+) -> None:
+    """A marker is a number in data space; a panel is only a window onto it.
+
+    The group's lines are drawn in different panels, but the group still carries
+    one redshift and the form still binds to it by id — so nothing downstream of
+    the plot knows that panels exist.
+    """
+    first = panel_client.get("/api/objects?offset=0&limit=1").json()["objects"][0]["id"]
+    plot = panel_client.get(f"/api/object/{first}").json()["plot"]
+
+    group = plot["groups"][0]
+    assert [line["panels"] for line in group["lines"]] == [[0], [1]]
+    # One z for both, and the readout that derives it is unchanged.
+    assert group["z"] > 0
+    assert group["readout"][0]["expr"] == "z"
+    # A vline that named no panels is drawn in both.
+    assert plot["vlines"][0]["panels"] == [0, 1]
+
+    recorded = panel_client.post(
+        "/api/result",
+        json={"kind": "submit", "object_id": first, "form": {"quality": "good", "z_vi": 2.5}},
+    )
+    assert recorded.status_code == 200
+    answered = panel_client.get(f"/api/goto-id/{first}").json()
+    assert answered["recorded"]["form"] == {"quality": "good", "z_vi": 2.5}
