@@ -165,6 +165,34 @@ Three views:
   *different* people are listed alongside.
 * **Inspectors** — who has recorded what, who is signed in, who is holding work.
 
+### Reordering a table
+
+**Click a column heading to sort by it; click it again to reverse.** An arrow
+marks the column in use. It costs no request — the whole table is already in the
+browser — so it is instant however many records there are.
+
+This is how you ask the questions the default order cannot answer:
+
+| Sort by | Answers |
+|---|---|
+| **Recorded**, descending | What came in most recently — the natural check after an afternoon's work. |
+| **Inspector** | One person's records together, each of them still in source order. |
+| **Answers** in the Disagreement view | The *widest* numeric disagreements first, which are the ones worth your time; 2.35 versus 1.81 is a different problem from 2.35 versus 2.36. |
+| **Recorded** or **Skipped** in Inspectors | Who has got through the most, and who has been passing on a lot. |
+
+Two details worth knowing, because they are where sortable tables usually
+mislead:
+
+* **Recorded sorts by the real time, not by the text in the cell.** The cell
+  shows a local date, and ordering those as text would put April before January.
+* **Blanks always sort last**, whichever direction you pick. A gap is not a small
+  value, and reversing a column to see the other end should not fill the top of
+  it with nothing.
+
+Sorting is a view, not a filter: every row is still there, and the sort stays
+put when you revert a record. The `export CSV` link always writes the campaign's
+own order, so an export is reproducible no matter what you were looking at.
+
 ## Step 6 — Get the results out
 
 ```bash

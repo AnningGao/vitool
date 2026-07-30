@@ -15,6 +15,7 @@ request to the server except where noted — the plot is entirely client-side.
 | click a group chip | select that group for the arrow keys |
 | click the chip's checkbox | show or hide that group |
 | click a row in the batch view | jump to that source *(sends a request)* |
+| click a column heading in `/admin` | sort by it; click again to reverse |
 
 ## The plot
 
