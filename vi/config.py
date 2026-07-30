@@ -194,6 +194,9 @@ class FormField:
             marker's live position, so dragging it to a feature fills the field
             in. A group supplies its shared redshift.
         fmt: Format spec used when a bound value is written into the field.
+        required: Whether an answer is needed before the form can be recorded.
+            Defaults to true for ``radio`` and false otherwise, which is what
+            the form has always enforced.
     """
 
     name: str
@@ -203,6 +206,7 @@ class FormField:
     shortcut: tuple[str, ...] = ()
     source: str | None = None
     fmt: str = ".4g"
+    required: bool = False
 
 
 @dataclass(frozen=True)
@@ -221,6 +225,10 @@ class ProjectConfig:
         store: Where the annotation record lives.
         form: Annotation form definition.
         index_path: Where ``vitool index`` writes ``index.sqlite``.
+        auto_advance: Whether filling the last required field records the
+            judgement and moves on by itself, with no confirming keystroke.
+            Off unless a project asks for it: it makes a misclick into a
+            recorded answer on a source you are no longer looking at.
     """
 
     name: str
@@ -233,6 +241,7 @@ class ProjectConfig:
     store: StoreConfig
     form: tuple[FormField, ...]
     index_path: Path
+    auto_advance: bool = False
 
     @property
     def loader_path(self) -> Path:
@@ -424,7 +433,9 @@ def _parse_form(entries: list[dict[str, Any]]) -> tuple[FormField, ...]:
         where = f"[[form.fields]] #{i + 1}"
         _require_keys(
             entry,
-            allowed={"name", "type", "label", "options", "shortcut", "source", "fmt"},
+            allowed={
+                "name", "type", "label", "options", "shortcut", "source", "fmt", "required",
+            },
             required={"name", "type"},
             where=where,
         )
@@ -470,6 +481,17 @@ def _parse_form(entries: list[dict[str, Any]]) -> tuple[FormField, ...]:
                 )
             claimed[key] = name
 
+        # A radio has always been the thing the form insisted on, so that stays
+        # the default and no existing project changes behaviour.
+        required = entry.get("required", ftype == "radio")
+        if not isinstance(required, bool):
+            raise ConfigError(f"{where}: required must be true or false, got {required!r}")
+        if required and ftype == "checkbox":
+            raise ConfigError(
+                f"{where}: a checkbox cannot be required — unticked is an answer, "
+                "so there is nothing for it to wait for"
+            )
+
         fields.append(
             FormField(
                 name=name,
@@ -479,6 +501,7 @@ def _parse_form(entries: list[dict[str, Any]]) -> tuple[FormField, ...]:
                 shortcut=shortcut,
                 source=str(source) if source is not None else None,
                 fmt=fmt,
+                required=required,
             )
         )
     return tuple(fields)
@@ -529,8 +552,24 @@ def load_project(project_dir: str | Path) -> ProjectConfig:
     index_path = _resolve(root, index_table.get("path", "var/index.sqlite"))
 
     form_table = raw.get("form", {})
-    _require_keys(form_table, allowed={"fields"}, required=set(), where="[form]")
+    _require_keys(
+        form_table, allowed={"fields", "auto_advance"}, required=set(), where="[form]"
+    )
     form = _parse_form(list(form_table.get("fields", [])))
+
+    auto_advance = form_table.get("auto_advance", False)
+    if not isinstance(auto_advance, bool):
+        raise ConfigError(
+            f"[form] auto_advance must be true or false, got {auto_advance!r}"
+        )
+    if auto_advance and not any(field.required for field in form):
+        # With nothing to wait for, "the last required field was filled" is true
+        # from the start and the page would advance on the first thing anybody
+        # touched. Refuse the configuration rather than ship that behaviour.
+        raise ConfigError(
+            "[form] auto_advance is on but no field is required, so every source "
+            "would already count as answered; mark at least one field required"
+        )
 
     return ProjectConfig(
         name=str(raw["name"]),
@@ -543,4 +582,5 @@ def load_project(project_dir: str | Path) -> ProjectConfig:
         store=store,
         form=form,
         index_path=index_path,
+        auto_advance=auto_advance,
     )

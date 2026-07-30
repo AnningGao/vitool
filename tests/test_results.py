@@ -300,3 +300,106 @@ def test_every_url_the_browser_requests_is_one_the_server_serves() -> None:
     assert len(wanted) > 10, f"the scan found almost nothing ({wanted}) — the regex has rotted"
     missing = wanted - served
     assert not missing, f"the browser calls endpoints that do not exist: {sorted(missing)}"
+
+
+# --------------------------------------------------------------------------
+# required fields are enforced where it counts
+# --------------------------------------------------------------------------
+
+REQUIRED_TOML = """
+name = "req"
+
+[data]
+glob = "{data_path}"
+table_hdu = 1
+id_column = "TARGETID"
+meta_columns = ["Z", "SNR"]
+
+[index]
+path = "var/index.sqlite"
+
+[form]
+auto_advance = true
+
+[[form.fields]]
+name = "quality"
+type = "radio"
+options = ["good", "bad"]
+shortcut = ["1", "2"]
+
+[[form.fields]]
+name = "z_vi"
+type = "number"
+source = "vline:lya"
+fmt = ".4f"
+required = true
+
+[[form.fields]]
+name = "note"
+type = "text"
+"""
+
+
+@pytest.fixture
+def required_client(make_project: ProjectFactory, demo_fits) -> TestClient:  # type: ignore[no-untyped-def]
+    config = make_project(name="req", toml=REQUIRED_TOML.format(data_path=demo_fits))
+    with open_client(config) as test_client:
+        yield test_client
+
+
+def _first(client: TestClient) -> str:
+    return str(client.get("/api/objects?offset=0&limit=1").json()["objects"][0]["id"])
+
+
+def test_the_form_definition_carries_required(required_client: TestClient) -> None:
+    fields = {f["name"]: f["required"] for f in required_client.get("/api/project").json()["form"]}
+    assert fields == {"quality": True, "z_vi": True, "note": False}
+
+
+def test_the_project_reports_auto_advance(required_client: TestClient) -> None:
+    assert required_client.get("/api/project").json()["auto_advance"] is True
+
+
+def test_a_blank_required_number_is_refused_by_the_server(
+    required_client: TestClient,
+) -> None:
+    """The browser will not submit this; the server must not accept it either.
+
+    Auto-advance decides when to record from exactly this predicate, so the two
+    sides have to agree on what "answered" means — otherwise the mode could
+    record something the server would have rejected, or refuse one it accepts.
+    """
+    response = required_client.post(
+        "/api/result",
+        json={
+            "kind": "submit",
+            "object_id": _first(required_client),
+            "form": {"quality": "good", "z_vi": None, "note": ""},
+        },
+    )
+    assert response.status_code == 422
+    assert "z_vi" in response.json()["detail"]
+    assert "note" not in response.json()["detail"]
+
+
+def test_zero_is_an_answer_not_a_blank(required_client: TestClient) -> None:
+    """A redshift of zero is a measurement. Refusing it would lose real work."""
+    response = required_client.post(
+        "/api/result",
+        json={
+            "kind": "submit",
+            "object_id": _first(required_client),
+            "form": {"quality": "good", "z_vi": 0, "note": ""},
+        },
+    )
+    assert response.status_code == 200
+
+
+def test_an_unanswered_radio_is_still_refused(client: TestClient) -> None:
+    """This was already true before `required` existed; it stays true."""
+    object_id = _first(client)
+    response = client.post(
+        "/api/result",
+        json={"kind": "submit", "object_id": object_id, "form": {"quality": None, "z_vi": 1.0}},
+    )
+    assert response.status_code == 422

@@ -242,6 +242,28 @@
   .submit-note { color: var(--muted); font-size: 13px; }
   .submit-note.warn { color: #a15c00; }
 
+  /* Shown for the whole session when [form] auto_advance is on. Amber rather
+     than red: this is a mode the project chose, not a fault — but it must be
+     impossible to overlook, because the next answer is final without asking. */
+  .auto-advance {
+    margin-bottom: 10px;
+    padding: 8px 12px;
+    border: 1px solid #e0b070;
+    border-left: 4px solid #c8811a;
+    background: #fdf6ec;
+    border-radius: 3px;
+    font-size: 13px;
+  }
+  .auto-advance b { font-weight: 600; }
+  .auto-advance kbd {
+    font: 11px ui-monospace, Menlo, Consolas, monospace;
+    border: 1px solid var(--line);
+    border-bottom-width: 2px;
+    border-radius: 3px;
+    padding: 0 4px;
+    background: #fff;
+  }
+
   /* Shown when this object already carries a judgement by this user. */
   .recorded {
     display: none;
@@ -376,6 +398,13 @@
   </div>
 
   <div id="annotate">
+    <div id="auto-advance-warning" class="auto-advance" hidden>
+      <b>Auto-record is on.</b>
+      Answering the last required field records this source and moves to the next
+      <b>immediately</b> — there is no confirmation step. If you answer by
+      mistake, press <kbd>[</kbd> to go back and <kbd>u</kbd> to undo.
+      A source you have already answered never auto-advances.
+    </div>
     <div id="skipped-before" class="skipped-before"></div>
     <div id="recorded" class="recorded"></div>
     <div id="form"></div>

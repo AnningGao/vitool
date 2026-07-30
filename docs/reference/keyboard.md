@@ -52,6 +52,13 @@ nudge the selected marker wherever it happens to be drawn.
 
 `Enter` refuses if a required field is unanswered, and says which.
 
+**With `auto_advance` on** (see [`project.toml`](project-toml.md#auto_advance--the-dangerous-mode))
+you rarely press `Enter` at all: answering the last required field records and
+advances by itself, whether you clicked or used the field's own shortcut key. An
+amber banner above the form says so for the whole session. To undo a mistake,
+`[` then `u`. A source you have already answered never auto-advances, so
+revising stays deliberate.
+
 **Recording an object twice** asks for confirmation first, showing the previous
 answer. Both stay in the log.
 

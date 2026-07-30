@@ -18,12 +18,14 @@ function check(name, condition, detail) {
   }
 }
 
+// `required` is what /api/project sends for every field: true for a radio,
+// false otherwise, unless the project says so itself.
 const DEFINITION = [
-  { name: 'quality', type: 'radio', options: ['good', 'uncertain', 'bad'], shortcut: ['1', '2', '3'] },
-  { name: 'line_id', type: 'radio', options: ['lya', 'civ'], shortcut: ['q', 'w'] },
-  { name: 'z_vi', type: 'number', source: 'group:qso', fmt: '.4f', shortcut: ['z'] },
-  { name: 'note', type: 'text', shortcut: [] },
-  { name: 'flagged', type: 'checkbox', shortcut: [] },
+  { name: 'quality', type: 'radio', options: ['good', 'uncertain', 'bad'], shortcut: ['1', '2', '3'], required: true },
+  { name: 'line_id', type: 'radio', options: ['lya', 'civ'], shortcut: ['q', 'w'], required: true },
+  { name: 'z_vi', type: 'number', source: 'group:qso', fmt: '.4f', shortcut: ['z'], required: false },
+  { name: 'note', type: 'text', shortcut: [], required: false },
+  { name: 'flagged', type: 'checkbox', shortcut: [], required: false },
 ];
 
 /** Minimal stand-ins for the elements collectValues reads. */
@@ -77,8 +79,49 @@ function elements({ quality = null, line_id = null, z = '', note = '', flagged =
 
   const full = collectValues(DEFINITION, elements({ quality: 'bad', line_id: 'lya' }));
   check('nothing missing when both answered', missingRequired(DEFINITION, full).length === 0);
-  // Free text and numbers are optional: an unmeasurable redshift is a result.
+  // Free text and numbers are optional by default: an unmeasurable redshift is
+  // a result, not an omission.
   check('an empty number is not "missing"', missingRequired(DEFINITION, full).length === 0);
+}
+
+// -- a project marking other field types required ---------------------------
+//
+// This is the predicate auto-advance waits on, so what counts as answered has
+// to be exactly right: recording early is not recoverable by looking harder.
+{
+  const withRequired = DEFINITION.map(
+    (f) => (f.name === 'z_vi' || f.name === 'note' ? { ...f, required: true } : f),
+  );
+  const answered = { quality: 'bad', line_id: 'lya' };
+
+  const blank = collectValues(withRequired, elements(answered));
+  check('a required number left empty is missing',
+    missingRequired(withRequired, blank).includes('z_vi'));
+  check('and so is required text left empty',
+    missingRequired(withRequired, blank).includes('note'));
+
+  // 0 is a measurement and false is a decision. Treating either as "unanswered"
+  // would refuse to record a real answer.
+  const zero = collectValues(withRequired, elements({ ...answered, z: '0', note: 'x' }));
+  check('a required number answered zero is answered',
+    missingRequired(withRequired, zero).length === 0,
+    missingRequired(withRequired, zero).join(','));
+
+  // Whitespace is not an answer; a note of three spaces is an empty note.
+  const spaces = collectValues(withRequired, elements({ ...answered, z: '1', note: '   ' }));
+  check('whitespace-only text is still missing',
+    missingRequired(withRequired, spaces).join(',') === 'note',
+    missingRequired(withRequired, spaces).join(','));
+
+  const done = collectValues(withRequired, elements({ ...answered, z: '2.5', note: 'ok' }));
+  check('everything filled leaves nothing missing',
+    missingRequired(withRequired, done).length === 0);
+
+  // A checkbox always carries a value, so it can never hold the form up. The
+  // config refuses `required` on one for that reason; this pins the client half.
+  const optional = DEFINITION.map((f) => (f.name === 'flagged' ? { ...f, required: true } : f));
+  check('an unticked checkbox is an answer, not an absence',
+    !missingRequired(optional, collectValues(optional, elements(answered))).includes('flagged'));
 }
 
 // -- shortcuts --------------------------------------------------------------

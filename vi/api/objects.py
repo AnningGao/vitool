@@ -49,6 +49,7 @@ def _form_definition(request: Request) -> list[dict[str, Any]]:
             "shortcut": list(field.shortcut),
             "source": field.source,
             "fmt": field.fmt,
+            "required": field.required,
         }
         for field in runtime.config.form
     ]
@@ -73,6 +74,7 @@ def get_project(request: Request) -> dict[str, Any]:
             "size": runtime_config.batch.size,
             "max": runtime_config.batch.max,
         },
+        "auto_advance": runtime_config.auto_advance,
     }
 
 

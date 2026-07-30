@@ -39,10 +39,21 @@ export function collectValues(definition, elements) {
   return values;
 }
 
-/** Which fields are still unanswered. A radio with no selection is unanswered. */
+/**
+ * Which required fields are still unanswered.
+ *
+ * `0` and `false` are answers — a redshift of zero is a measurement, an unticked
+ * box is a decision — so only null and blank text count as missing. Fields
+ * default to required for a radio and optional otherwise, which is what this
+ * always enforced before a project could say so itself.
+ */
 export function missingRequired(definition, values) {
   return definition
-    .filter((field) => field.type === 'radio' && values[field.name] == null)
+    .filter((field) => field.required)
+    .filter((field) => {
+      const value = values[field.name];
+      return value == null || (typeof value === 'string' && value.trim() === '');
+    })
     .map((field) => field.name);
 }
 
@@ -82,6 +93,18 @@ export class AnnotationForm {
     this.build();
   }
 
+  /**
+   * Announce that the inspector changed something.
+   *
+   * Only *their* edits fire this. Filling a bound field from a dragged marker,
+   * or loading a recorded answer back into the form, both write values
+   * programmatically and stay silent — which is what keeps auto-advance from
+   * recording a judgement nobody made.
+   */
+  _changed() {
+    this.host.dispatchEvent(new CustomEvent('vi-change', { bubbles: true }));
+  }
+
   build() {
     this.host.textContent = '';
     if (!this.definition.length) return;
@@ -105,9 +128,7 @@ export class AnnotationForm {
           input.type = 'radio';
           input.name = field.name;
           input.value = option;
-          input.addEventListener('change', () => this.host.dispatchEvent(
-            new CustomEvent('vi-change', { bubbles: true }),
-          ));
+          input.addEventListener('change', () => this._changed());
           const text = document.createElement('span');
           text.textContent = option;
           wrap.append(input, text);
@@ -123,6 +144,7 @@ export class AnnotationForm {
       } else if (field.type === 'checkbox') {
         const input = document.createElement('input');
         input.type = 'checkbox';
+        input.addEventListener('change', () => this._changed());
         row.appendChild(input);
         this.elements[field.name] = input;
       } else {
@@ -130,6 +152,10 @@ export class AnnotationForm {
         input.type = 'text';
         input.className = 'vi-input';
         input.spellcheck = false;
+        // `change`, not `input`: typing "2.35" passes through "2", and a form
+        // that recorded and moved on at the first keystroke would be unusable.
+        // This fires when the field is left or Enter is pressed in it.
+        input.addEventListener('change', () => this._changed());
         if (field.source) {
           input.classList.add('vi-input-bound');
           input.title = `follows ${field.source}; edit to override`;
@@ -208,6 +234,10 @@ export class AnnotationForm {
     for (const input of el.querySelectorAll('input')) {
       input.checked = input.value === hit.value;
     }
+    // Setting `checked` in script fires no `change` event, so say so here.
+    // Pressing `1` is the fast inspector's way of answering, and it has to
+    // reach the same place a click does.
+    this._changed();
     return true;
   }
 

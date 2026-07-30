@@ -66,6 +66,13 @@ do things, and [the ADRs](../adr/) for why the surprising decisions were made.
   zooming any of them zooms all. Chosen with `sharex`/`sharey`; `sharex`
   defaults to sharing everything, because in a spectrum tool x is the same
   quantity in every panel.
+- **Auto-record** (dangerous mode) — the optional `[form] auto_advance`, where
+  answering the last **required** field records the judgement and moves to the
+  next source with no confirming keystroke. Off by default. It fires only on
+  the inspector's own edit, and never on a source they have already answered.
+- **Required field** — one that must be answered before a judgement can be
+  recorded, and the thing auto-record waits for. Radios are required by
+  default; any field can say otherwise. `0` and `false` are answers.
 - **Trace** — one curve of the plot, identified by its label, which is also how
   a readout refers to it. Labels are unique across the whole figure, not just
   within a panel.

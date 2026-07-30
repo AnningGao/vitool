@@ -122,7 +122,11 @@ function applyPosition(position) {
   // Skipping is only meaningful before an answer exists. Once one does, the
   // action available is undo, not skip.
   el('skip').hidden = Boolean(position.recorded);
-  el('submit').textContent = position.recorded ? 'revise & next' : 'record & next';
+  // The "(auto)" suffix is dropped on a source that already carries an answer,
+  // because auto-advance deliberately does not fire there — the button should
+  // not claim a behaviour this source will not get.
+  const auto = state.project?.auto_advance && !position.recorded ? ' (auto)' : '';
+  el('submit').textContent = (position.recorded ? 'revise & next' : 'record & next') + auto;
   state.form?.setValues(position.recorded ? position.recorded.form : null);
   updateBatch(position);
   updateSubmitNote();
@@ -163,6 +167,11 @@ async function go(position) {
       // Bound fields follow the markers, but only where the inspector has not
       // already recorded an answer — a recorded answer is what was recorded.
       if (!position.recorded) state.form?.syncBound(state.plot);
+      // applyPosition computed the unanswered list before the plot existed, so
+      // a field the marker has just filled would still be listed as missing.
+      // Note only: filling a bound field is not an answer the inspector gave,
+      // and must never be what records a judgement.
+      updateSubmitNote();
     }
   } catch (err) {
     showError({
@@ -187,6 +196,28 @@ function updateSubmitNote() {
   const missing = state.form?.missing() ?? [];
   note.textContent = missing.length ? `unanswered: ${missing.join(', ')}` : '';
   note.classList.toggle('warn', missing.length > 0);
+}
+
+/**
+ * Auto-record: the inspector's own edit completed the form, so record it and
+ * move on without waiting for Enter.
+ *
+ * Off unless the project asks for it, because it turns a misclick into a
+ * recorded judgement on a source that is no longer on screen. Three guards,
+ * each for a distinct way it could fire when nobody meant it to:
+ *
+ * - only when the inspector changed something, never when a dragged marker
+ *   fills a bound field or a recorded answer is loaded back into the form;
+ * - never on a source already recorded — coming back to look at your own
+ *   answer must not fling you forward;
+ * - never while a request is in flight, so two quick keystrokes cannot post
+ *   the same judgement twice.
+ */
+function maybeAutoAdvance() {
+  if (!state.project?.auto_advance) return;
+  if (state.busy || !state.position?.object_id || state.position.recorded) return;
+  if (!state.form || state.form.missing().length) return;
+  submit();
 }
 
 async function post(body) {
@@ -650,7 +681,15 @@ async function boot() {
   };
 
   state.form = new AnnotationForm(el('form'), state.project.form, submit);
-  el('form').addEventListener('vi-change', updateSubmitNote);
+  el('form').addEventListener('vi-change', () => {
+    updateSubmitNote();
+    maybeAutoAdvance();
+  });
+
+  // Not dismissable: somebody joining a campaign half way through must not be
+  // able to miss that their next click is final, and `[` then `u` is the
+  // recovery they need to know about.
+  el('auto-advance-warning').hidden = !state.project.auto_advance;
 
   el('project-name').textContent = state.project.name;
   document.title = `vitool — ${state.project.name}`;

@@ -137,6 +137,38 @@ Where the record lives.
 
 ---
 
+## `[form]`
+
+| Key | Type | Default | Notes |
+|---|---|---|---|
+| `auto_advance` | boolean | `false` | Filling the last **required** field records the judgement and moves to the next source immediately. See below. |
+
+### `auto_advance` — the dangerous mode
+
+With it on, answering the last required field **records and advances with no
+confirmation**. For a one-radio form that turns three actions into one, which
+over a few hundred sources is the difference between an afternoon and an
+evening.
+
+It is off unless you ask for it, because it converts a misclick into a recorded
+judgement on a source you are no longer looking at. Three things bound that:
+
+* It fires **only on the inspector's own edit** — never when a dragged marker
+  fills a bound field, and never when a recorded answer is loaded back in.
+* It **never fires on a source already recorded.** Coming back to review your
+  own answer must not fling you forward; revising stays deliberate.
+* A **text or number field fires on leaving it**, not on each keystroke —
+  otherwise typing `2.35` would record at `2`.
+
+The inspector sees a standing amber warning above the form for the whole
+session, and the record button reads `record & next (auto)`. To fix a mistake:
+`[` to go back, `u` to undo, answer again.
+
+**Rejected:** `auto_advance = true` when no field is `required` — every source
+would already count as answered and the page would advance at the first touch.
+
+---
+
 ## `[[form.fields]]`
 
 One table per field, in the order they appear on the page.
@@ -150,11 +182,18 @@ One table per field, in the order they appear on the page.
 | `shortcut` | list of strings | no | For `radio`, one key per option. Otherwise one key that focuses the field. |
 | `source` | `"vline:<id>"` or `"group:<id>"` | no | Binds the field to a marker's live position: dragging it fills the field in. A group supplies its shared redshift. |
 | `fmt` | format spec | `".4g"` | Used when a bound value is written into the field. |
+| `required` | boolean | `true` for `radio`, else `false` | An answer is needed before the form can be recorded, and before `auto_advance` fires. |
+
+`required` is enforced on both sides: the page will not submit without it, and
+the server refuses the request if one arrives anyway. **`0` and `false` are
+answers** — a redshift of zero is a measurement, an unticked box is a decision —
+so only a blank counts as unanswered. Whitespace-only text is blank.
 
 **Rejected:** a duplicate `name`; an unknown `type`; a `radio` with no `options`;
 a `shortcut` list whose length does not match `options`; a `source` not starting
 `vline:` or `group:`; an unsupported `fmt`; a `source` naming a marker that does
-not exist (caught by the startup check).
+not exist (caught by the startup check); `required` on a `checkbox`, which
+always carries an answer and so has nothing to wait for.
 
 ### Reserved shortcut keys
 
@@ -255,6 +294,10 @@ login_window_seconds = 60
 db  = "var/vi.sqlite"
 log = "var/events.jsonl"
 
+# [form] must come before the [[form.fields]] entries it contains.
+[form]
+auto_advance = false
+
 [[form.fields]]
 name     = "quality"
 type     = "radio"
@@ -262,8 +305,9 @@ options  = ["good", "uncertain", "bad"]
 shortcut = ["1", "2", "3"]
 
 [[form.fields]]
-name   = "z_vi"
-type   = "number"
-source = "group:qso"
-fmt    = ".4f"
+name     = "z_vi"
+type     = "number"
+source   = "group:qso"
+fmt      = ".4f"
+required = true
 ```

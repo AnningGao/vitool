@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 
 from vi.app import StartupError, validate_project
-from vi.config import ConfigError, load_project
+from vi.config import ConfigError, ProjectConfig, load_project
 from vi.plugin import ProjectRuntime
 
 from .conftest import DEFAULT_TOML, GOOD_PLOTTER, GROUP_PLOTTER, ProjectFactory
@@ -350,3 +350,153 @@ def test_startup_check_passes_for_a_healthy_project(make_project: ProjectFactory
         validate_project(runtime)
     finally:
         runtime.close()
+
+
+# --------------------------------------------------------------------------
+# required fields, and the auto-advance mode they gate
+# --------------------------------------------------------------------------
+
+FORM_TOML = """
+name = "t"
+[data]
+glob = "{data_path}"
+id_column = "TARGETID"
+{form}
+"""
+
+
+def _form_project(
+    make_project: ProjectFactory, demo_fits: Path, form: str
+) -> ProjectConfig:
+    return make_project(toml=FORM_TOML.format(data_path=demo_fits, form=form), index=False)
+
+
+RADIO_AND_NUMBER = """
+[[form.fields]]
+name = "quality"
+type = "radio"
+options = ["good", "bad"]
+
+[[form.fields]]
+name = "z_vi"
+type = "number"
+"""
+
+
+def test_required_defaults_to_radio_only(
+    make_project: ProjectFactory, demo_fits: Path
+) -> None:
+    """Existing projects keep the rule the form has always enforced."""
+    config = _form_project(make_project, demo_fits, RADIO_AND_NUMBER)
+    assert [(f.name, f.required) for f in config.form] == [("quality", True), ("z_vi", False)]
+
+
+def test_a_field_may_declare_itself_required(
+    make_project: ProjectFactory, demo_fits: Path
+) -> None:
+    config = _form_project(
+        make_project,
+        demo_fits,
+        RADIO_AND_NUMBER + '\nrequired = true\n',
+    )
+    assert [(f.name, f.required) for f in config.form] == [("quality", True), ("z_vi", True)]
+
+
+def test_a_radio_may_opt_out_of_being_required(
+    make_project: ProjectFactory, demo_fits: Path
+) -> None:
+    config = _form_project(
+        make_project,
+        demo_fits,
+        """
+[[form.fields]]
+name = "quality"
+type = "radio"
+options = ["good", "bad"]
+required = false
+""",
+    )
+    assert config.form[0].required is False
+
+
+def test_auto_advance_defaults_off(make_project: ProjectFactory, demo_fits: Path) -> None:
+    """It records without asking, so it is never on by accident."""
+    config = _form_project(make_project, demo_fits, RADIO_AND_NUMBER)
+    assert config.auto_advance is False
+
+
+def test_auto_advance_can_be_turned_on(make_project: ProjectFactory, demo_fits: Path) -> None:
+    config = _form_project(
+        make_project, demo_fits, "\n[form]\nauto_advance = true\n" + RADIO_AND_NUMBER
+    )
+    assert config.auto_advance is True
+
+
+def test_auto_advance_without_any_required_field_is_rejected(
+    make_project: ProjectFactory, demo_fits: Path
+) -> None:
+    """Nothing to wait for means every source is already 'answered'.
+
+    The page would then record and advance the moment anybody touched anything,
+    which is not a mode worth shipping; refuse the configuration instead.
+    """
+    with pytest.raises(ConfigError, match="no field is required"):
+        _form_project(
+            make_project,
+            demo_fits,
+            """
+[form]
+auto_advance = true
+
+[[form.fields]]
+name = "note"
+type = "text"
+""",
+        )
+
+
+def test_a_checkbox_cannot_be_required(
+    make_project: ProjectFactory, demo_fits: Path
+) -> None:
+    """Unticked is an answer, so there would be nothing to wait for."""
+    with pytest.raises(ConfigError, match="checkbox cannot be required"):
+        _form_project(
+            make_project,
+            demo_fits,
+            """
+[[form.fields]]
+name = "flagged"
+type = "checkbox"
+required = true
+""",
+        )
+
+
+@pytest.mark.parametrize(
+    ("form", "message"),
+    [
+        (
+            "\n[form]\nauto_advance = \"yes\"\n" + RADIO_AND_NUMBER,
+            "auto_advance must be true or false",
+        ),
+        (
+            "\n[form]\nadvance = true\n" + RADIO_AND_NUMBER,
+            "unknown key",
+        ),
+        (
+            """
+[[form.fields]]
+name = "quality"
+type = "radio"
+options = ["good", "bad"]
+required = "yes"
+""",
+            "required must be true or false",
+        ),
+    ],
+)
+def test_bad_form_options_are_rejected(
+    make_project: ProjectFactory, demo_fits: Path, form: str, message: str
+) -> None:
+    with pytest.raises(ConfigError, match=message):
+        _form_project(make_project, demo_fits, form)

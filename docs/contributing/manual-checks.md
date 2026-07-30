@@ -5,7 +5,7 @@ parsers, and the readout interpolation:
 
 ```bash
 conda activate vitool
-pytest -q          # 440 tests, JavaScript suites included via node
+pytest -q          # 455 tests, JavaScript suites included via node
 ruff check . && mypy
 ```
 
@@ -417,3 +417,43 @@ at least two inspectors' records in hand.
     - [ ] Rows with no numeric spread stay at the bottom in **both** directions.
     - [ ] Inspectors: sorting by Recorded or Skipped orders numerically, and the
           signed-in dot column sorts by whether they are signed in.
+
+## Auto-record (`[form] auto_advance`)
+
+The feature is "the page moved on by itself", so all of it is browser behaviour.
+Run against a project with `auto_advance = true` and a required radio.
+
+37. **It is impossible to miss, and it works.**
+    - [ ] An amber banner sits above the form on every source, not just the
+          first, and cannot be dismissed. The record button reads
+          `record & next (auto)`.
+    - [ ] Click the last required field: the source is recorded and the next one
+          appears, with no `Enter`. The position counter advances.
+    - [ ] The same happens from the field's **shortcut key** — that is the path
+          a fast inspector actually uses, and setting a radio from script fires
+          no `change` event, so it is easy to leave broken.
+    - [ ] The new source arrives with a blank form, not the previous answer.
+
+38. **It does not fire when nobody answered anything.**
+    - [ ] Press `[` to go back to the source you just recorded. The green
+          "you recorded this" banner is shown and the button reads
+          `revise & next` — **without** `(auto)`.
+    - [ ] Change the answer there: it does **not** advance. Revising stays
+          deliberate; press `Enter` to commit it.
+    - [ ] With a project whose only required field is **bound to a marker**
+          (`source = "vline:…"`, `required = true`): open a source. The field
+          fills from the plot, "unanswered" is empty — and the page stays put.
+          Drag the marker repeatedly: the value changes each time and the page
+          still stays put. Filling a field from a marker is not an answer.
+    - [ ] With a required **text or number** field, type into it. It must not
+          record part-way through what you are typing; it fires when you leave
+          the field.
+
+39. **A mistake is recoverable, and the control case still works.**
+    - [ ] Answer wrongly, `[` back, `u` to undo: the record clears and the
+          cursor does not move. Answer again.
+    - [ ] `grep submit var/events.jsonl` shows the mistake *and* the correction.
+          Nothing was hidden by the speed.
+    - [ ] With `auto_advance` absent or false: no banner, no `(auto)`, and
+          answering does nothing until `Enter`. This is the default and the
+          behaviour every existing project must keep.

@@ -112,6 +112,17 @@ def _step(request: Request, delta: int) -> dict[str, Any]:
 # --------------------------------------------------------------------------
 
 
+def _is_blank(value: Any) -> bool:
+    """Whether a coerced value counts as unanswered.
+
+    ``0`` and ``False`` are answers, not absences — a redshift of zero is a
+    measurement and an unticked box is a decision — so only ``None`` and empty
+    text qualify. A radio never reaches this: :func:`_coerce` already refuses
+    anything that is not one of its options, and ``None`` is not.
+    """
+    return value is None or (isinstance(value, str) and not value.strip())
+
+
 def _coerce(field: FormField, value: Any) -> Any:
     """Validate one submitted value against its field definition."""
     where = f"field {field.name!r}"
@@ -153,7 +164,20 @@ def _validate_form(request: Request, submitted: dict[str, Any]) -> dict[str, Any
         raise HTTPException(
             status_code=422, detail=f"missing form field(s): {', '.join(missing)}"
         )
-    return {name: _coerce(fields[name], submitted[name]) for name in fields}
+    values = {name: _coerce(fields[name], submitted[name]) for name in fields}
+
+    # A key being present is not the same as it being answered: a radio nobody
+    # chose arrives as null. The browser refuses to submit those, but the browser
+    # is a convenience and not the gatekeeper — the record is what has to be
+    # trustworthy, and this is the same predicate auto-advance waits on.
+    unanswered = [
+        name for name, field in fields.items() if field.required and _is_blank(values[name])
+    ]
+    if unanswered:
+        raise HTTPException(
+            status_code=422, detail=f"unanswered required field(s): {', '.join(unanswered)}"
+        )
+    return values
 
 
 @router.post("/result")

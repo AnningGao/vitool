@@ -149,6 +149,35 @@ Press `b` (or *batch view*) to see every source you are holding with its state �
 inspected, skipped, or not yet — alongside its catalogue columns and your answer.
 Clicking a row jumps to it.
 
+### Recording faster, at a price
+
+If a campaign's form is a single radio, three actions per source — answer,
+`Enter`, wait — become one:
+
+```toml
+[form]
+auto_advance = true
+```
+
+Answering the last required field then records and moves on **immediately**. It
+is off by default and deliberately called dangerous, because a misclick becomes
+a recorded judgement on a source that is no longer on screen. The recovery is
+`[` then `u`, and the page says so in a banner it does not let you dismiss.
+
+Three things it will not do: fire on a source you have already answered, fire
+because a dragged marker filled a bound field, or fire part-way through typing
+in a text box. Full rules in
+[`project.toml`](../reference/project-toml.md#auto_advance--the-dangerous-mode).
+
+Mark other fields required when they must be answered too, so it waits for them:
+
+```toml
+[[form.fields]]
+name     = "z_vi"
+type     = "number"
+required = true
+```
+
 ## Step 5 — The manager's view
 
 Sign in as your manager account and open `/admin`.
