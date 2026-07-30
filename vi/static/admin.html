@@ -32,6 +32,13 @@
   table { border-collapse: collapse; width: 100%; font-size: 13px; }
   th, td { text-align: left; padding: 6px 10px; border-bottom: 1px solid var(--line); }
   th { color: var(--muted); font-weight: 600; }
+  /* A sortable header says so by taking the pointer; one that is not — an action
+     column has no order — deliberately does not, so the difference is visible
+     before the click rather than after it. */
+  th.sortable { cursor: pointer; user-select: none; }
+  th.sortable:hover { color: var(--accent); }
+  th[aria-sort="ascending"], th[aria-sort="descending"] { color: var(--accent); }
+  th .arrow { font-size: 10px; margin-left: 4px; }
   td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
   tbody tr:hover { background: var(--panel); }
   code { font-family: ui-monospace, Menlo, Consolas, monospace; }

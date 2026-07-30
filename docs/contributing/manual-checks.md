@@ -379,3 +379,41 @@ marker. Point a scratch project at the demo data with the two plotters from
     - [ ] Step between a multipanel object and a single-panel one (raise the
           panel count only for some ids): each renders correctly, with no
           leftover cells from the object before.
+
+## Sorting the manager's tables
+
+The ordering itself is unit-tested; what needs eyes is that the clicks reach it
+and that the rows carry their own actions with them. Sign in as a manager with
+at least two inspectors' records in hand.
+
+35. **The Results table.**
+    - [ ] Every heading but the last is clickable and shows a pointer; the blank
+          action column is not, because a button has no order.
+    - [ ] Click **Recorded**: the arrow appears, the header turns blue, and the
+          oldest record is first. Click again: exactly the reverse.
+    - [ ] **The decisive one** — with records spanning a month boundary
+          (December and January, say), confirm the order is chronological and
+          not alphabetical by the displayed date. Sorting the rendered string
+          puts `1/2/2026` before `12/30/2025`; sorting the real timestamp does
+          not. This is the whole reason a column can name its own sort key.
+    - [ ] Click **Inspector**: each inspector's records group together, and
+          *within* a group the sources are still in campaign order. An unstable
+          sort scrambles that, and it is easy not to notice.
+    - [ ] Press **revert** on a row after sorting: the confirmation names *that*
+          row's source and inspector. A per-row action pointing at the wrong row
+          is the usual way a sortable table goes wrong.
+    - [ ] After the revert the table reloads, one record lighter, and **the sort
+          you chose is still applied** — it does not snap back to the default
+          under your cursor.
+    - [ ] Change the inspector filter: the sort survives that too.
+    - [ ] Watch the network panel: sorting sends **no request**.
+
+36. **The other two views.**
+    - [ ] Disagreement: every row shows its own source id, including the second
+          and third rows of the same source.
+    - [ ] Sort by **Answers**: the widest numeric gap goes to one end. Check a
+          case with gaps of 0.9 and 0.15 — read as text those order the wrong
+          way round, and 0.9 must come out the larger.
+    - [ ] Rows with no numeric spread stay at the bottom in **both** directions.
+    - [ ] Inspectors: sorting by Recorded or Skipped orders numerically, and the
+          signed-in dot column sorts by whether they are signed in.
