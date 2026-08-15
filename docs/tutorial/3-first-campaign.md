@@ -164,9 +164,10 @@ is off by default and deliberately called dangerous, because a misclick becomes
 a recorded judgement on a source that is no longer on screen. The recovery is
 `[` then `u`, and the page says so in a banner it does not let you dismiss.
 
-Three things it will not do: fire on a source you have already answered, fire
-because a dragged marker filled a bound field, or fire part-way through typing
-in a text box. Full rules in
+Four things it will not do: fire on a source you have already answered, fire
+because a dragged marker filled a bound field, fire part-way through typing in a
+text box, or read a key you typed into a box as a shortcut — asking for a batch
+of `20` is not an answer of `2`. Full rules in
 [`project.toml`](../reference/project-toml.md#auto_advance--the-dangerous-mode).
 
 Mark other fields required when they must be answered too, so it waits for them:

@@ -576,14 +576,38 @@ function updateClipStatus() {
 // keyboard
 // --------------------------------------------------------------------------
 
+// Input types whose keys are commands to the control, not text going into it.
+const NON_TYPING_INPUTS = new Set([
+  'radio', 'checkbox', 'button', 'submit', 'reset', 'file', 'image', 'color', 'range',
+]);
+
+/**
+ * Whether a keystroke is going into a box the inspector is typing in.
+ *
+ * The question has to be about the *control*, never about which control it is.
+ * This once asked `type === 'text'`, which is true of the object-id box and of
+ * the form's own fields but not of the batch-size box — so typing `20` sources
+ * answered a two-option radio on the way past, and with `auto_advance` on that
+ * recorded a judgement nobody made.
+ *
+ * Duck-typed on `tagName`/`type` rather than `instanceof HTMLInputElement` so
+ * the test runner can call it without a DOM.
+ */
+export function isTypingTarget(target) {
+  if (!target) return false;
+  if (target.isContentEditable) return true;
+  const tag = String(target.tagName ?? '').toLowerCase();
+  if (tag === 'textarea') return true;
+  if (tag !== 'input') return false;
+  // An input with no type, or one this browser does not know, is a text box.
+  return !NON_TYPING_INPUTS.has(String(target.type ?? 'text').toLowerCase());
+}
+
 function onKeyDown(event) {
-  const typing = event.target instanceof HTMLInputElement && event.target.type === 'text';
-  if (typing) {
-    if (event.key === 'Enter') {
-      event.target.blur();
-      if (event.target.id === 'goto') gotoId(event.target.value.trim());
-    }
-    if (event.key === 'Escape') event.target.blur();
+  if (isTypingTarget(event.target)) {
+    // `Enter` and `Escape` mean "done here". What `Enter` then *does* belongs
+    // to the box itself, and each one says so with its own listener in boot().
+    if (event.key === 'Enter' || event.key === 'Escape') event.target.blur();
     return;
   }
   if (event.metaKey || event.ctrlKey || event.altKey) return;
@@ -730,6 +754,12 @@ async function boot() {
   el('logout').addEventListener('click', signOut);
   el('logout-2').addEventListener('click', signOut);
   el('next-batch').addEventListener('click', () => takeBatch(el('next-batch-size').value));
+  // Enter in the size box means "take that many". The global handler treats it
+  // as a box to type in and so no longer reaches the form's `Enter`, and a
+  // number typed with nowhere to send it would be a dead key.
+  el('next-batch-size').addEventListener('keydown', (event) => {
+    if (event.key === 'Enter' && !el('next-batch').disabled) takeBatch(event.target.value);
+  });
   el('goto').addEventListener('keydown', (event) => {
     if (event.key === 'Enter') gotoId(event.target.value.trim());
   });

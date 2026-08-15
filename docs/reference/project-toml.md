@@ -151,7 +151,7 @@ over a few hundred sources is the difference between an afternoon and an
 evening.
 
 It is off unless you ask for it, because it converts a misclick into a recorded
-judgement on a source you are no longer looking at. Three things bound that:
+judgement on a source you are no longer looking at. Four things bound that:
 
 * It fires **only on the inspector's own edit** — never when a dragged marker
   fills a bound field, and never when a recorded answer is loaded back in.
@@ -159,6 +159,10 @@ judgement on a source you are no longer looking at. Three things bound that:
   own answer must not fling you forward; revising stays deliberate.
 * A **text or number field fires on leaving it**, not on each keystroke —
   otherwise typing `2.35` would record at `2`.
+* **A key typed into a box is not a shortcut**, whichever box it is. Asking for
+  a batch of `20` sources, or typing an object identifier, cannot answer a form
+  whose options are on `1`, `2` and `3`. See
+  [keyboard](keyboard.md#while-you-are-typing).
 
 The inspector sees a standing amber warning above the form for the whole
 session, and the record button reads `record & next (auto)`. To fix a mistake:

@@ -457,3 +457,24 @@ Run against a project with `auto_advance = true` and a required radio.
     - [ ] With `auto_advance` absent or false: no banner, no `(auto)`, and
           answering does nothing until `Enter`. This is the default and the
           behaviour every existing project must keep.
+
+## Typing versus shortcuts
+
+Form shortcuts are bare digits and letters, so every box on the page is one a
+digit could leak out of. Worth the two minutes on a project whose radio uses
+`1`/`2`/`3`.
+
+40. **A key typed into a box stays in that box.**
+    - [ ] Finish a batch so the *take another* panel appears. Type `20` in the
+          size box: the box reads `20`, and **no radio is answered**. Before
+          this was fixed the `2` answered the radio and never reached the box,
+          so the size read `0` — both halves of that are worth looking at.
+    - [ ] Press `Enter` there: it takes a batch of 20, rather than recording the
+          source behind the panel.
+    - [ ] Type an identifier in the object-id box: no radio is answered, and
+          `Enter` jumps to it with **one** `/api/goto-id` request in the network
+          panel, not two.
+    - [ ] Type `2.35` into a required number field: no radio is answered and,
+          with `auto_advance` on, nothing is recorded until you leave the field.
+    - [ ] Click the plot, then press `1`: the shortcut answers, as it must. The
+          rule is about boxes you type in, not about the page losing its keys.

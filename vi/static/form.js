@@ -4,8 +4,9 @@
 // `"group:qso"` follows that marker live, so dragging a line to a feature fills
 // the redshift in and nothing is transcribed by hand — transcription is where
 // digits get transposed. And the keyboard has to be fast without being
-// dangerous: shortcuts are ignored while a text field has focus, and the ones
-// the plot already owns are rejected at project load (vi/config.py).
+// dangerous: shortcuts are ignored whenever the cursor is in a box you can type
+// in, whichever box it is (`isTypingTarget` in app.js), and the ones the plot
+// already owns are rejected at project load (vi/config.py).
 
 import { formatValue } from './expr.js';
 

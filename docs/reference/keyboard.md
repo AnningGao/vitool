@@ -86,6 +86,18 @@ those are the only sources you can move to. Typing an id you are not holding say
 The **batch view** (`b`) lists every source you hold with its state — inspected,
 skipped, or not inspected — alongside its catalogue columns and your answer.
 
+## While you are typing
+
+**Every key on this page is off while the cursor is in a box you can type in.**
+Shortcuts are bare letters and digits, so there is no other way to type a
+redshift of `2.35`, an object identifier, or a batch size of `20` without also
+answering a form whose options are on `1`, `2` and `3`.
+
+That applies to every box, not to a list of them: the object-id box, the
+batch-size box, and a form's own fields all behave the same way, whatever they
+hold. `Enter` and `Escape` leave the box; `Enter` first does whatever that box
+is for — takes the batch, jumps to the source, commits the value you typed.
+
 ## Reserved keys
 
 These belong to the plot and navigation, so a form shortcut claiming one is a
